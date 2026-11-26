@@ -77,6 +77,21 @@ def references_problems(held: list[str], items: list[dict]) -> list[str]:
     return problems
 
 
+def clone(tmp_path_factory) -> Path:
+    """A scratch clone of the kit, whose commits a citation of its decision log can name."""
+    work = tmp_path_factory.mktemp("kit") / "mlkit"
+    subprocess.run(["git", "clone", "--quiet", str(ROOT), str(work)], check=True)
+    return work
+
+
+def gate_closed(work: Path) -> str:
+    """What `mlkit gate` says when a blocking question has no HUMAN answer, or nothing when the gate is open."""
+    done = kit_raw("gate", "--json", cwd=work)
+    printed = json.loads(done.stdout)
+    assert done.returncode in (0, 7), printed
+    return "" if done.returncode == 0 else printed["message"]
+
+
 RULE = "keep-higher-dev-score@1"
 CITATION = re.compile(r"kit:chadlis/mlkit@(?P<commit>[0-9a-f]{40}):decisions/log\.jsonl#(?P<id>K-[0-9]{4,});mark=PROXY;level=none")
 

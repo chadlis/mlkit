@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from mlkit import decisions
-from mlkit.errors import EXIT_INVALID, KitError
+from mlkit.errors import EXIT_GATE, EXIT_INVALID, KitError
 
 
 def _yaml(path: Path, code: str) -> dict:
@@ -46,3 +46,11 @@ def state(questions_path: Path, answers_path: Path, workdir: Path) -> dict:
             return {"phase": phase["phase"], "blocking": blocking, "open": opened, "answers": read}
         opened += [command for command in phase.get("opens", []) if command not in opened]
     return {"phase": None, "blocking": [], "open": opened, "answers": read}
+
+
+def require(workdir: Path, command: str) -> None:
+    """Refuses `command` (exit 7) unless the gate of `workdir` (its `questions.yaml` and `answers.yaml`) has opened it."""
+    found = state(workdir / "questions.yaml", workdir / "answers.yaml", workdir)
+    if command not in found["open"]:
+        waiting = f"phase {found['phase']}: {', '.join(found['blocking'])} without a HUMAN answer" if found["phase"] else "no phase opens it"
+        raise KitError("GATE_BLOCKED", EXIT_GATE, f"{command} waits for the gate ({waiting})", {"command": command, **found})

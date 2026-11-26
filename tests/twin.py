@@ -90,6 +90,13 @@ windows:
   held_out: {first: 2011-04-01, last: 2011-04-01}
 metric: {name: recall_at_top_fraction, fraction: 0.5, per: as_of, aggregate: mean}
 budget: {held_out_readings: 1, exploration_comparisons: 4, compute: {wall_seconds: 60, runs_per_cycle: 3}}
+stops: {too_good: {recall_over_ceiling: 0.95}, stagnation: {runs: 3, min_gain: 0.005}, budget_reached: true}
+"""
+
+# The synthetic twin's own gate: one phase without a question, which opens what the committed gate guards. It holds no answer.
+OPEN_GATE = """\
+phases:
+  - {phase: twin, opens: [run, export, evaluate], questions: []}
 """
 
 
@@ -145,6 +152,7 @@ def make_twin(root: Path, sheets: list[tuple[str, list[Line]]] | None = None, fr
     }
     (root / "data.lock.json").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
     (root / "frame.yaml").write_text(frame, encoding="utf-8")
+    (root / "questions.yaml").write_text(OPEN_GATE, encoding="utf-8")
     return {"root": root, "data": data, "lock": root / "data.lock.json", "frame": root / "frame.yaml",
             "build": root / "build", "export": root / "export"}
 

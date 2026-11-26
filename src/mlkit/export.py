@@ -10,6 +10,7 @@ import io
 import json
 from pathlib import Path
 
+from mlkit import gate
 from mlkit.errors import EXIT_INVALID, KitError
 from mlkit.run import registry_lines
 
@@ -22,6 +23,7 @@ def _refused(code: str, message: str, run_id: str) -> KitError:
 
 
 def export(run_id: str, workdir: Path, out: Path, without_settings: bool = False) -> dict:
+    gate.require(workdir, "export")
     lines = [line for line in registry_lines(workdir) if line["run_id"] == run_id]
     if not lines:
         raise _refused("RUN_NOT_COUNTED", f"{run_id} is not in the registry: only a counted run is exported", run_id)

@@ -40,6 +40,23 @@ jobs:
             exit 1
           fi
 
+  # The gate is its own job. While a blocking question of questions.yaml has no HUMAN answer it fails with "blocked: the gate is closed",
+  # and the e2e job skips the tests that need a run; no test answers a question and nothing bypasses the gate.
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+      - run: |
+          if ! uv run --locked mlkit gate; then
+            echo "::error title=blocked::blocked: the gate is closed until the owner answers questions.yaml in his own words"
+            echo "blocked: the gate is closed until the owner answers questions.yaml in his own words" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
   e2e:
     needs: fetch
     runs-on: ubuntu-latest

@@ -3,12 +3,14 @@
 The questions here are the test's, and the words file is written for the test and is no person's words."""
 
 import json
+import shutil
+from pathlib import Path
 
 import pytest
 import yaml
 
 from mlkit import decisions
-from twin import cli
+from twin import build, cli, export, make_twin, run
 
 QUESTIONS = {
     "phases": [
@@ -96,3 +98,43 @@ def test_an_answer_that_names_no_line_of_the_log_is_not_counted(kit):
 def test_a_missing_questions_file_is_invalid_input(kit):
     (kit["root"] / "questions.yaml").unlink()
     assert gate(kit)[:1] == (2,) and gate(kit)[1]["code"] == "QUESTIONS_MISSING"
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_the_committed_gate_holds_eight_blocking_questions_and_only_target_and_evaluation_open_commands():
+    phases = yaml.safe_load((ROOT / "questions.yaml").read_text(encoding="utf-8"))["phases"]
+    assert [phase["phase"] for phase in phases] == ["framing", "data", "target", "modelling", "evaluation"]
+    questions = [question for phase in phases for question in phase["questions"]]
+    assert len(questions) == 8 and all(question["blocking"] is True for question in questions)
+    assert len({question["id"] for question in questions}) == 8
+    assert {phase["phase"]: phase.get("opens", []) for phase in phases} == {
+        "framing": [], "data": [], "target": ["run", "export"], "modelling": [], "evaluation": ["evaluate"]}
+    assert yaml.safe_load((ROOT / "answers.yaml").read_text(encoding="utf-8")) == {"answers": []}
+
+
+def test_at_the_committed_closed_gate_run_and_export_exit_7_and_fetch_build_gate_and_decide_do_not(tmp_path):
+    twin = make_twin(tmp_path)
+    for name in ("questions.yaml", "answers.yaml"):
+        shutil.copy(ROOT / name, tmp_path / name)
+    assert build(twin)[0] == 0
+    code, printed = run(twin, "--reference")
+    assert (code, printed["code"], printed["details"].get("phase")) == (7, "GATE_BLOCKED", "framing")
+    [line] = [json.loads(text) for text in (tmp_path / "experiments" / "registry.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert (line["status"], line["code"]) == ("refused", "GATE_BLOCKED")
+    assert not (tmp_path / "preds").exists()
+    assert export(twin, line["run_id"])[:1] == (7,)
+    assert cli("gate", "--questions", tmp_path / "questions.yaml", "--answers", tmp_path / "answers.yaml", "--workdir", tmp_path)[0] == 7
+    decided = cli("decide", "--mark", "proxy", "--rule", "framing-proxy@1", "--question", "q", "--option", "o", "--run", line["run_id"],
+                  "--workdir", tmp_path)
+    assert decided[0] == 0, decided
+    assert cli("fetch", "--lock", twin["lock"], "--data-dir", twin["data"])[0] == 0
+
+
+def test_a_missing_questions_file_closes_the_gate_of_run(tmp_path):
+    twin = make_twin(tmp_path)
+    (tmp_path / "questions.yaml").unlink()
+    assert build(twin)[0] == 0
+    code, printed = run(twin, "--reference")
+    assert (code, printed["code"]) == (2, "QUESTIONS_MISSING")

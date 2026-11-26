@@ -1,0 +1,41 @@
+# The gate (docs/design.md, section 1): the blocking questions of each phase, and the commands a phase opens once every blocking
+# question up to it has a HUMAN answer. Each question asks the owner to confirm a value of frame.yaml or of the build.
+# fetch, build, gate, decide, cite and status are not guarded. Answers go in answers.yaml, each naming a line of decisions/log.jsonl.
+# Chosen as a PROXY decision under D-166 (K-0002 in decisions/log.jsonl), not a HUMAN one.
+phases:
+  - phase: framing
+    questions:
+      - id: framing-task
+        text: "Is the twin's task in frame.yaml (entity customer_id, monthly as-of dates 2010-06-01 to 2011-12-01, any repeat purchase within 90 days) the one the public twin carries?"
+        blocking: true
+      - id: framing-metric
+        text: "Is the metric in frame.yaml (recall among the top 10 % of scores per as-of date, averaged over dates) the one candidates are compared on?"
+        blocking: true
+  - phase: data
+    questions:
+      - id: data-cleaning
+        text: "Are the cleaning rules of the build (drop-sheet-overlap, drop-no-customer and purchase-is-non-cancelled-positive-quantity, in src/mlkit/build.py) kept?"
+        blocking: true
+  - phase: target
+    opens: [run, export]
+    questions:
+      - id: target-label
+        text: "Are the label (a purchase in [as_of, as_of + 90 days)), the label cutoff 2011-12-10 and the maturity rule (as_of + 90 days <= the cutoff) in frame.yaml kept?"
+        blocking: true
+  - phase: modelling
+    questions:
+      - id: modelling-budget-and-stops
+        text: "Are the budget (10 candidate comparisons, 600 s and 3 runs per conductor cycle) and the stop thresholds (too good at 0.95 of the ceiling, stagnation after 3 runs without a gain of 0.005, budget reached) in frame.yaml kept?"
+        blocking: true
+  - phase: evaluation
+    opens: [evaluate]
+    questions:
+      - id: evaluation-held-out-dates
+        text: "Are the held-out dates in frame.yaml (2011-06-01 to 2011-09-01) the ones the evaluator job reads?"
+        blocking: true
+      - id: evaluation-single-reading
+        text: "Is one evaluator reading of the held-out dates the whole reading budget?"
+        blocking: true
+      - id: evaluation-acceptance-rule
+        text: "What rule accepts a candidate on the held-out reading, fixed before that reading?"
+        blocking: true
