@@ -2,28 +2,45 @@
 
 A reference kit for building a tabular scoring model outside Hypotrail. Agents propose features and pipelines; a launcher runs and counts every experiment under a budget; a separate evaluator job alone reads the held-out labels; each decision the kit takes is marked `HUMAN` or `PROXY`. A retained candidate leaves the kit as a score file per (entity, date) that Hypotrail imports, scores and compares.
 
-It runs on a public twin only: Online Retail II (UCI Machine Learning Repository, CC BY 4.0; Chen, D. (2012), https://doi.org/10.24432/C5CG6D). Its patterns are meant to be copied by teams that build their own scoring.
+It runs on a public twin only: Online Retail II, by Daqing Chen, from the UCI Machine Learning Repository, under CC BY 4.0 (Chen, D. (2012). Online Retail II [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5CG6D). The kit downloads it from UCI, checks it against the digests of `data.lock.json`, and commits none of it. Its patterns are meant to be copied by teams that build their own scoring.
 
 ## Status
 
-Under construction. Nothing runs yet: this repository holds the design (`docs/design.md`) and an empty package skeleton. The format Hypotrail will import is a draft contract in `contracts/ml-scores-1/`; the twin's task is proposed and awaits the owner (`docs/design.md`, "Open questions").
+Under construction. The builder, the frame, the reference run and the exporter run (chadlis/mlkit#3); the gate, the launcher's budget and stops, the roles, the decision log, the conductor and the evaluator job do not yet. The export follows the draft contract `contracts/ml-scores-1/`. The twin's task in `frame.yaml` is a proposal that awaits the owner (`docs/design.md`, "Open questions"). The end-to-end test with Hypotrail is a strict expected failure until Hypotrail's ranking Track imports, assesses and compares.
 
-## Planned layout
+## Layout
+
+Planned modules are marked "later".
 
 - `src/mlkit/`: the package.
-  - `build.py`: builds the entity × date panel of the twin from the downloaded file, checked against a lock.
-  - `frame.py`: the frozen frame (entity, dates, horizon, label, windows, metric, budget, stop thresholds) and its digest.
-  - `gate.py`: phase questions, answered by a person.
-  - `run.py`: the launcher, the only way to fit and score a pipeline.
-  - `roles.py`: the agent roles and the inputs each may read.
-  - `decisions.py`: the decision log, with its `HUMAN` and `PROXY` marks.
-  - `conductor.py`: the automatic loop, under budget.
-  - `evaluator.py`: the entry point of the evaluator job.
+  - `cli.py`: the `mlkit` command: `fetch`, `build`, `run --reference`, `export`.
+  - `fetch.py`, `xlsx.py`: the download of the twin against `data.lock.json`, and a standard-library reader of its `.xlsx`.
+  - `build.py`: builds the entity × date panel of the twin from the downloaded file, by declared cleaning rules.
+  - `frame.py`: the frozen frame (`frame.yaml`: entity, dates, horizon, label, windows, metric, budget) and its digest; stop thresholds later.
+  - `gate.py` (later): phase questions, answered by a person.
+  - `run.py`: the reference run today; later the launcher, the only way to fit and score a pipeline.
+  - `roles.py` (later): the agent roles and the inputs each may read.
+  - `decisions.py` (later): the decision log, with its `HUMAN` and `PROXY` marks.
+  - `conductor.py` (later): the automatic loop, under budget.
+  - `evaluator.py`: the entry point of the evaluator job, the only writer of the held-out References.
   - `export.py`: the score file per (entity, date) for Hypotrail.
 - `tests/`: offline tests on small synthetic frames; no network, no model call.
-- `.github/workflows/`: `ci.yml` (pytest) and, later, `evaluator.yml` (manual, in a protected environment).
+- `tests/e2e/`: the end-to-end tests with Hypotrail, run by `e2e.yml` only.
+- `.github/workflows/`: `ci.yml` (pytest), `e2e.yml` (the end-to-end tests against the Hypotrail commit of `hypotrail.pin`) and, later, `evaluator.yml` (manual, in a protected environment). In `e2e.yml` the twin is downloaded by its own `fetch` job. If UCI cannot be reached, that job fails with "blocked: UCI download failed" and the `e2e` job shows as skipped, so a download outage is never read as a test result.
+- `data.lock.json`, `frame.yaml`: the twin's source and digests, and the task.
 - `contracts/`: the file formats shared with Hypotrail and agentkit (JSON Schemas and examples), copied from their owners and pinned in `contracts.lock.json`.
 - `docs/design.md`: the bricks, the contract with Hypotrail, the wall, the decision log, the budget, the stops, and the two modes.
+
+## Usage
+
+```
+uv run mlkit fetch                  # downloads the twin once into data/, checked against data.lock.json
+uv run mlkit build                  # build/: items.csv, features.csv, references-dev.csv, build.json
+uv run mlkit run --reference        # preds/r-0001.csv.gz and a line in experiments/registry.jsonl
+uv run mlkit export --run r-0001    # export/: scores.csv, mapping.json, population.json
+```
+
+Each command takes `--json` and prints one object `{"ok", "code", "exit", "message", "details"}`. `data/`, `build/`, `preds/`, `experiments/` and `export/` are not committed.
 
 ## How it feeds Hypotrail
 

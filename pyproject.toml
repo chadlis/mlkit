@@ -8,7 +8,12 @@ version = "0.0.0"
 description = "A reference kit that builds a tabular scoring model under a counted budget and exports its scores for Hypotrail."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
-dependencies = []
+dependencies = [
+    "pyyaml==6.0.3",
+]
+
+[project.scripts]
+mlkit = "mlkit.cli:main"
 
 [dependency-groups]
 dev = [

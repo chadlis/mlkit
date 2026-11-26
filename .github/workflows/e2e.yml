@@ -1,0 +1,74 @@
+name: e2e
+
+# The end-to-end tests (D-170) against the Hypotrail commit of hypotrail.pin, or `hypotrail_ref` when dispatched.
+# They are strict expected failures until Hypotrail's ranking Track imports and assesses (M1) and compares (M2).
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      hypotrail_ref:
+        description: "A chadlis/hypotrail commit, branch or tag to run against instead of hypotrail.pin"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  # The twin's download is its own job. When UCI cannot be reached it fails with "blocked: UCI download failed",
+  # and the e2e job, which needs it, shows as skipped: an outage is never read as a red or a green test.
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+      # Downloaded once per lock: the cache key is the lock's digest, and mlkit fetch checks the file either way.
+      - uses: actions/cache@v4
+        with:
+          path: data
+          key: twin-${{ hashFiles('data.lock.json') }}
+      - run: |
+          if ! uv run --locked mlkit fetch; then
+            echo "::error title=blocked::blocked: UCI download failed"
+            echo "blocked: UCI download failed" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+  e2e:
+    needs: fetch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: pin
+        env:
+          HYPOTRAIL_REF: ${{ inputs.hypotrail_ref }}
+        run: echo "ref=${HYPOTRAIL_REF:-$(tr -d '[:space:]' < hypotrail.pin)}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: chadlis/hypotrail
+          ref: ${{ steps.pin.outputs.ref }}
+          path: hypotrail
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+      - run: uv pip install ./hypotrail
+      # The twin the fetch job checked; this job never downloads it.
+      - uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: twin-${{ hashFiles('data.lock.json') }}
+          fail-on-cache-miss: true
+      # Offline: no secret is passed, so no live model call can run here (AGENTS.md).
+      # --no-sync keeps the Hypotrail installed above, which the lock does not hold.
+      - run: uv run --locked --no-sync pytest tests/e2e -rxX
+        env:
+          MLKIT_E2E: "1"
+          HYPOTRAIL_CHECKOUT: hypotrail
