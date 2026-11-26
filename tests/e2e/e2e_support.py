@@ -12,8 +12,8 @@ EXAMPLES = Path(os.environ.get("HYPOTRAIL_CHECKOUT", ROOT / "hypotrail")).resolv
 WORKLOAD = "online_retail_ii"
 
 
-class HypotrailRefused(Exception):
-    """A `hypotrail` command that did not succeed: the expected failure until the ranking Track imports, assesses and compares."""
+class HypotrailNotReady(Exception):
+    """Hypotrail refuses `online_retail_ii` as an unknown Workload: the one expected failure until its ranking Track imports, assesses and compares."""
 
 
 def kit(*args, cwd: Path) -> dict:
@@ -35,7 +35,11 @@ def hypotrail_raw(*args) -> tuple[int, dict]:
 def hypotrail(*args) -> dict:
     code, printed = hypotrail_raw(*args)
     if code != 0:
-        raise HypotrailRefused(f"hypotrail {' '.join(map(str, args))} exited {code}: {printed}")
+        error = printed.get("error") or {}
+        said = f"hypotrail {' '.join(map(str, args))} exited {code}: {printed}"
+        if error.get("code") == "UNKNOWN_WORKLOAD" and (error.get("details") or {}).get("workload") == WORKLOAD:
+            raise HypotrailNotReady(said)
+        raise AssertionError(said)
     return printed
 
 

@@ -6,11 +6,11 @@ import json
 
 import pytest
 
-from e2e_support import EXAMPLES, WORKLOAD, HypotrailRefused, hypotrail, hypotrail_raw, table
+from e2e_support import EXAMPLES, WORKLOAD, HypotrailNotReady, hypotrail, hypotrail_raw, table
 
 pytestmark = pytest.mark.xfail(
     strict=True,
-    raises=HypotrailRefused,
+    raises=HypotrailNotReady,
     reason="Hypotrail's ranking Track does not import and assess (M1) nor compare (M2) yet",
 )
 
