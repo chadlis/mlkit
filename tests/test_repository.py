@@ -69,10 +69,13 @@ def test_a_failed_download_is_its_own_blocked_job_and_the_end_to_end_job_is_then
     assert "pytest tests/e2e" in e2e_runs and "pytest" not in fetch_runs
 
 
-def test_a_closed_gate_is_its_own_blocked_job_and_no_committed_file_answers_its_questions():
+def test_a_closed_gate_is_a_green_job_with_a_blocked_warning_and_no_committed_file_answers_its_questions():
     jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "e2e.yml").read_text(encoding="utf-8"))["jobs"]
     runs = "\n".join(step.get("run", "") for step in jobs["gate"]["steps"])
-    assert "mlkit gate" in runs and "blocked: the gate is closed" in runs and "exit 1" in runs
+    notice = "blocked: the gate is closed (8 questions await the owner's own words)"
+    assert "mlkit gate" in runs and f"::warning::{notice}" in runs and f'echo "{notice}" >> "$GITHUB_STEP_SUMMARY"' in runs
+    # A closed gate (exit 7) is a notice, not a failure; any other refusal of `mlkit gate` still fails the job.
+    assert '"$code" -eq 7' in runs and 'exit "$code"' in runs and "exit 1" not in runs
     assert "needs" not in jobs["gate"] and not [step for step in jobs["gate"]["steps"] if step.get("continue-on-error")]
     assert "gate" not in str(jobs["e2e"].get("needs"))
     answers = [path for path in tracked() if path.endswith(("answers.yaml", "answers.yml"))]
