@@ -23,13 +23,16 @@ def pytest_collection_modifyitems(config, items):
 
 @pytest.fixture(scope="session")
 def produced(tmp_path_factory):
-    """`mlkit build`, `mlkit run --reference` and `mlkit export` on the twin, in a scratch directory. A kit failure here is an error, never the expected failure."""
+    """`mlkit build`, `mlkit run --reference`, `mlkit run --pipeline examples/second.py` and an `mlkit export` of each on the twin, in a scratch directory. A kit failure here is an error, never the expected failure."""
     work = tmp_path_factory.mktemp("kit")
     for name in ("data.lock.json", "frame.yaml"):
         shutil.copy(ROOT / name, work / name)
     data = ROOT / "data"
     kit("build", "--data-dir", data, "--out", work / "build", cwd=work)
-    run = kit("run", "--reference", "--build", work / "build", cwd=work)
-    kit("export", "--run", run["run_id"], "--out", work / "export", "--without-settings", cwd=work)
-    registry = [json.loads(line) for line in (work / "experiments" / "registry.jsonl").read_text(encoding="utf-8").splitlines()]
-    return {"work": work, "build": work / "build", "export": work / "export", "run": registry[-1]}
+    reference = kit("run", "--reference", "--build", work / "build", cwd=work)
+    kit("export", "--run", reference["run_id"], "--out", work / "export", "--without-settings", cwd=work)
+    second = kit("run", "--pipeline", ROOT / "examples" / "second.py", "--build", work / "build", cwd=work)
+    kit("export", "--run", second["run_id"], "--out", work / "export-second", "--without-settings", cwd=work)
+    registry = {line["run_id"]: line for line in map(json.loads, (work / "experiments" / "registry.jsonl").read_text(encoding="utf-8").splitlines())}
+    return {"work": work, "build": work / "build", "export": work / "export", "run": registry[reference["run_id"]],
+            "export_second": work / "export-second", "run_second": registry[second["run_id"]]}

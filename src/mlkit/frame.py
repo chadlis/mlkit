@@ -1,4 +1,4 @@
-"""The frozen frame (`frame.yaml`): the twin's task, its windows and its metric, and the digest that keys every run.
+"""The frozen frame (`frame.yaml`): the twin's task, its windows, its metric and its budget, and the digest that keys every run.
 
 The digest is the sha256 of the frame's values as canonical JSON (sorted keys, no spaces, dates as ISO text), so a
 comment or a reordering does not change it and any value does.
@@ -25,6 +25,7 @@ class Frame:
     dev: tuple[dt.date, ...]
     held_out: tuple[dt.date, ...]
     fraction: float
+    exploration_comparisons: int
 
     def mature(self, as_of: dt.date) -> bool:
         return as_of + self.horizon <= self.label_cutoff
@@ -79,7 +80,8 @@ def load(path: Path) -> Frame:
                       horizon=dt.timedelta(days=int(values["horizon_days"])),
                       label_cutoff=dt.date.fromisoformat(str(values["label_cutoff"])),
                       dev=tuple(windows["dev"]), held_out=tuple(windows["held_out"]),
-                      fraction=float(values["metric"]["fraction"]))
+                      fraction=float(values["metric"]["fraction"]),
+                      exploration_comparisons=int(values["budget"]["exploration_comparisons"]))
     except (KeyError, TypeError, ValueError) as error:
         raise _invalid(path, f"lacks a usable value ({error})") from None
     if not frame.dev or not frame.held_out:

@@ -1,22 +1,31 @@
-"""The minimum launcher the reference run needs: `mlkit run --reference` scores the recency rule on the mature dev Items, writes `preds/<run_id>.csv.gz` and appends its line, refused runs included, to `experiments/registry.jsonl`."""
+"""The launcher, the only way to fit and score: `mlkit run --reference | --pipeline PATH`, each with `--null` for a permuted target.
 
+Every run appends its line, refused ones included, to `experiments/registry.jsonl`. A scored run writes `preds/<run_id>.csv.gz`
+of the mature dev Items. The held-out References are refused before any file of the build is read, and the exploration
+budget is checked before any fit."""
+
+import ast
 import csv
+import importlib.util
 import datetime as dt
 import gzip
 import hashlib
 import io
 import json
 import math
+import random
 import subprocess
 from collections import defaultdict
 from fractions import Fraction
 from pathlib import Path
 
 from mlkit import frame as frames
-from mlkit.errors import EXIT_DATA, EXIT_INVALID, KitError
+from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_HELD_OUT, EXIT_INVALID, EXIT_STOP, KitError
 
 PREDS_COLUMNS = ["entity_id", "as_of", "window", "mature", "label", "score"]
 REGISTRY = Path("experiments") / "registry.jsonl"
+HELD_OUT = "references-held_out.csv"
+NULL_RULE, NULL_Z, NULL_SEED = "null-hypergeometric-z@1", 3, 0
 
 
 def recall_at_top(rows, fraction: float) -> tuple[float | None, dict[str, float | None]]:
@@ -65,10 +74,16 @@ def kit_commit() -> str:
 
 
 def _checked_build(build_dir: Path, frame: frames.Frame) -> dict:
+    if (build_dir / HELD_OUT).exists():
+        raise KitError("HELD_OUT_REFUSED", EXIT_HELD_OUT, f"{build_dir} holds {HELD_OUT}: the launcher refuses a build made for the evaluator job",
+                       {"build": str(build_dir)})
     try:
         report = json.loads((build_dir / "build.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise KitError("BUILD_MISSING", EXIT_DATA, f"no build.json in {build_dir}: run mlkit build first", {"build": str(build_dir)}) from None
+    if HELD_OUT in report["files"]:
+        raise KitError("HELD_OUT_REFUSED", EXIT_HELD_OUT, f"{build_dir}/build.json names {HELD_OUT}: the launcher refuses a build made for the evaluator job",
+                       {"build": str(build_dir)})
     for name, digest in {**report["files"], **report["kit_files"]}.items():
         path = build_dir / name
         if not path.exists() or _sha256(path) != digest:
@@ -90,29 +105,182 @@ def _preds_bytes(rows: list[list]) -> bytes:
     return buffer.getvalue()
 
 
-def run_reference(frame_path: Path, build_dir: Path, workdir: Path) -> dict:
-    """Scores the reference rule, `score = -recency_days`: the more recent the last purchase, the higher the rank."""
-    frame = frames.load(frame_path)
-    run_id = f"r-{len(registry_lines(workdir)) + 1:04d}"
-    time = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    base = {"run_id": run_id, "time": time, "kind": "reference", "frame_digest": frame.digest}
-    try:
-        report = _checked_build(build_dir, frame)
-    except KitError as error:
-        _append(workdir, {**base, "status": "refused", "code": error.code, "message": error.message})
-        raise
-    recency = {row["item_id"]: int(row["recency_days"]) for row in _table(build_dir / "features.csv")}
-    labels = {row["item_id"]: row["label"] for row in _table(build_dir / "references-dev.csv")}
+def chance_band(rows, fraction: float) -> tuple[float, float, float]:
+    """The rule `null-hypergeometric-z@1`: the mean recall a random ranking reaches, and three standard errors around it.
+
+    `rows` holds (as_of, label). Per date with a positive, k = ceil(fraction * n), E = k/n and
+    Var = k(n-k)(n-P) / (n^2 (n-1) P); the band is mean E +- 3 sqrt(sum Var) / D over the D dates."""
+    counts = defaultdict(lambda: [0, 0])
+    for as_of, label in rows:
+        counts[as_of][0] += 1
+        counts[as_of][1] += int(label)
+    expected, variance = [], 0.0
+    for n, positives in counts.values():
+        if not positives:
+            continue
+        k = math.ceil(Fraction(str(fraction)) * n)
+        expected.append(k / n)
+        variance += k * (n - k) * (n - positives) / (n * n * (n - 1) * positives) if n > 1 else 0.0
+    mean = sum(expected) / len(expected)
+    half = NULL_Z * math.sqrt(variance) / len(expected)
+    return mean, mean - half, mean + half
+
+
+def trainable(earlier: dt.date, at: dt.date, horizon: dt.timedelta) -> bool:
+    """An Item of the date `earlier` trains the fit that scores the date `at` only if its label window has closed by `at`."""
+    return earlier + horizon <= at
+
+
+def _panel(build_dir: Path) -> tuple[list[dict], list[int]]:
+    """The mature dev Items with their features, in the order of `items.csv`, and their labels apart."""
+    features = {row["item_id"]: row for row in _table(build_dir / "features.csv")}
+    labels = {row["item_id"]: int(row["label"]) for row in _table(build_dir / "references-dev.csv")}
     rows = []
     for item in _table(build_dir / "items.csv"):
         if item["partition"] == "dev" and item["mature"] == "true":
-            rows.append([item["entity_id"], item["as_of"], "dev", "true", labels[item["item_id"]], -recency[item["item_id"]]])
-    value, per_date = recall_at_top([(r[1], f"{r[0]}@{r[1]}", r[5], r[4]) for r in rows], frame.fraction)
+            feature = features[item["item_id"]]
+            rows.append({"item_id": item["item_id"], "entity_id": item["entity_id"], "as_of": item["as_of"],
+                         "recency_days": int(feature["recency_days"]), "frequency": int(feature["frequency"]),
+                         "monetary": float(feature["monetary"])})
+    return rows, [labels[row["item_id"]] for row in rows]
+
+
+def _permuted(rows: list[dict], labels: list[int]) -> list[int]:
+    """The labels shuffled within each as-of date, with the seed of the null rule."""
+    rng, by_date, shuffled = random.Random(NULL_SEED), defaultdict(list), list(labels)
+    for index, row in enumerate(rows):
+        by_date[row["as_of"]].append(index)
+    for as_of in sorted(by_date):
+        values = [labels[index] for index in by_date[as_of]]
+        rng.shuffle(values)
+        for index, value in zip(by_date[as_of], values):
+            shuffled[index] = value
+    return shuffled
+
+
+def _invalid_pipeline(path: Path, why: str) -> KitError:
+    return KitError("PIPELINE_INVALID", EXIT_INVALID, f"{path}: {why}", {"pipeline": str(path)})
+
+
+def _declared_candidates(path: Path) -> list[dict]:
+    """The pipeline's `CANDIDATES`, read from its source without running it, so the budget is checked before any of its code runs.
+
+    It must be a literal list of parameter dicts; a pipeline without it has one candidate, `{}`."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    except (OSError, UnicodeDecodeError, SyntaxError, ValueError) as error:
+        raise _invalid_pipeline(path, f"cannot be read as Python ({error})") from None
+    found = [node.value for node in tree.body if isinstance(node, ast.Assign)
+             and any(isinstance(target, ast.Name) and target.id == "CANDIDATES" for target in node.targets)]
+    if not found:
+        return [{}]
+    try:
+        candidates = ast.literal_eval(found[-1])
+    except ValueError:
+        raise _invalid_pipeline(path, "CANDIDATES must be a literal list of dicts") from None
+    if not isinstance(candidates, list) or not candidates or not all(isinstance(params, dict) for params in candidates):
+        raise _invalid_pipeline(path, "CANDIDATES must be a non-empty literal list of dicts")
+    return candidates
+
+
+def _load_pipeline(path: Path):
+    try:
+        spec = importlib.util.spec_from_file_location(f"mlkit_pipeline_{_sha256(path)[:12]}", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except Exception as error:  # the pipeline's own code: whatever it raises, the run is refused and recorded
+        raise _invalid_pipeline(path, f"its import raised {type(error).__name__}: {error}") from None
+    if not (callable(getattr(module, "fit", None)) and callable(getattr(module, "score", None))):
+        raise _invalid_pipeline(path, "it needs fit(train, params) and score(model, rows)")
+    return module
+
+
+def _pipeline_scores(module, params: dict, rows: list[dict], labels: list[int], horizon: dt.timedelta) -> list:
+    """Per as-of date, a fit on the Items whose labels have closed by that date, then the scores of that date's Items, given without labels."""
+    scores = [None] * len(rows)
+    for at in sorted({row["as_of"] for row in rows}):
+        day = dt.date.fromisoformat(at)
+        train = [{**row, "label": label} for row, label in zip(rows, labels) if trainable(dt.date.fromisoformat(row["as_of"]), day, horizon)]
+        indices = [index for index, row in enumerate(rows) if row["as_of"] == at]
+        model = module.fit(train, params)
+        for index, value in zip(indices, module.score(model, [dict(rows[index]) for index in indices]), strict=True):
+            scores[index] = value
+    return scores
+
+
+def _metric(frame: frames.Frame, rows: list[dict], labels: list[int], scores: list) -> dict:
+    value, per_date = recall_at_top([(row["as_of"], row["item_id"], score, label) for row, label, score in zip(rows, labels, scores)], frame.fraction)
+    return {"name": frame.values["metric"]["name"], "fraction": frame.fraction, "value": value, "per_date": per_date}
+
+
+def _spent(workdir: Path, frame: frames.Frame) -> int:
+    return sum(line.get("candidates_compared", 0) for line in registry_lines(workdir)
+               if line["status"] == "counted" and line["frame_digest"] == frame.digest)
+
+
+def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | None = None, null: bool = False) -> dict:
+    """Runs the reference rule (`pipeline` None) or a pipeline, or, with `null`, either under a permuted target, and returns its registry line."""
+    frame = frames.load(frame_path)
+    run_id = f"r-{len(registry_lines(workdir)) + 1:04d}"
+    time = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    base = {"run_id": run_id, "time": time, "kind": "null" if null else "pipeline" if pipeline else "reference", "frame_digest": frame.digest}
+    if null:
+        base["of"] = str(pipeline) if pipeline else "reference"
+    elif pipeline:
+        base["pipeline"] = str(pipeline)
+    try:
+        report = _checked_build(build_dir, frame)
+        candidates = [None]
+        if pipeline:
+            candidates = _declared_candidates(pipeline)
+            base["code_sha256"] = _sha256(pipeline)
+        spent, planned = _spent(workdir, frame), 0 if null or not pipeline else len(candidates)
+        if spent + planned > frame.exploration_comparisons:
+            raise KitError("BUDGET_EXCEEDED", EXIT_BUDGET,
+                           f"{spent} of {frame.exploration_comparisons} comparisons are spent and this run would compare {planned}",
+                           {"comparisons_spent": spent, "candidates_planned": planned, "comparisons_allowed": frame.exploration_comparisons})
+        if pipeline:
+            module = _load_pipeline(pipeline)
+    except KitError as error:
+        _append(workdir, {**base, "status": "refused", "code": error.code, "message": error.message, **error.details})
+        raise
+    rows, labels = _panel(build_dir)
+    if null:
+        labels = _permuted(rows, labels)
+    tried = []
+    for params in candidates:
+        scores = [-row["recency_days"] for row in rows] if params is None else _pipeline_scores(module, params, rows, labels, frame.horizon)
+        tried.append((params, scores, _metric(frame, rows, labels, scores)))
+    shared = {"kit_commit": kit_commit(), "dataset_sha256": report["files"]["items.csv"]}
+    if null:
+        return _null_line(workdir, frame, {**base, **shared}, rows, labels, tried)
+    kept = max(range(len(tried)), key=lambda index: (tried[index][2]["value"] is not None, tried[index][2]["value"] or 0, -index))
+    params, scores, metric = tried[kept]
     preds = workdir / "preds" / f"{run_id}.csv.gz"
     preds.parent.mkdir(parents=True, exist_ok=True)
-    preds.write_bytes(_preds_bytes(rows))
-    line = {**base, "status": "counted", "kit_commit": kit_commit(), "dataset_sha256": report["files"]["items.csv"],
-            "candidates_compared": 0, "preds": preds.relative_to(workdir).as_posix(), "preds_sha256": _sha256(preds),
-            "metric": {"name": frame.values["metric"]["name"], "fraction": frame.fraction, "value": value, "per_date": per_date}}
+    preds.write_bytes(_preds_bytes([[row["entity_id"], row["as_of"], "dev", "true", label, score] for row, label, score in zip(rows, labels, scores)]))
+    line = {**base, "status": "counted", **shared, "candidates_compared": planned, "comparisons_spent": spent,
+            "preds": preds.relative_to(workdir).as_posix(), "preds_sha256": _sha256(preds), "metric": metric}
+    if pipeline:
+        line.update(candidates=[{"params": p, "value": m["value"]} for p, _, m in tried], kept=kept)
     _append(workdir, line)
+    return line
+
+
+def _null_line(workdir: Path, frame: frames.Frame, base: dict, rows: list[dict], labels: list[int], tried: list) -> dict:
+    """Records the null run; it stops (exit 3) when a candidate scores outside the chance band."""
+    expected, low, high = chance_band([(row["as_of"], label) for row, label in zip(rows, labels)], frame.fraction)
+    metrics = [metric for _, _, metric in tried]
+    passed = all(metric["value"] is not None and low <= metric["value"] <= high for metric in metrics)
+    farthest = max(metrics, key=lambda metric: abs((metric["value"] if metric["value"] is not None else math.inf) - expected))
+    line = {**base, "status": "passed" if passed else "stopped", "candidates_compared": 0, "metric": farthest,
+            "null": {"rule": NULL_RULE, "seed": NULL_SEED, "expected": expected, "low": low, "high": high, "passed": passed,
+                     "values": [metric["value"] for metric in metrics]}}
+    if not passed:
+        line["code"] = "NULL_NOT_AT_CHANCE"
+    _append(workdir, line)
+    if not passed:
+        raise KitError("NULL_NOT_AT_CHANCE", EXIT_STOP,
+                       f"under a permuted target the run scores {farthest['value']}, outside the chance band [{low:.4f}, {high:.4f}]: it learns from noise",
+                       {"run_id": base["run_id"], "null": line["null"]})
     return line
