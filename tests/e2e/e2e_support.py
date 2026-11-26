@@ -1,6 +1,7 @@
 """Helpers of the end-to-end tests: the kit and Hypotrail as subprocesses, and the Hypotrail checkout of `hypotrail.pin`."""
 
 import csv
+from collections import Counter
 import json
 import os
 import subprocess
@@ -58,3 +59,13 @@ def found(document, key):
 def table(path: Path) -> list[dict]:
     with path.open(encoding="utf-8", newline="") as handle:
         return list(csv.DictReader(handle))
+
+
+def references_problems(held: list[str], items: list[dict]) -> list[str]:
+    """What keeps `held`, the Item IDs of a References set's rows, from being one row per mature dev Item: counts, not only sets."""
+    expected = Counter(row["item_id"] for row in items if row["partition"] == "dev" and row["mature"] == "true")
+    rows = Counter(held)
+    problems = [f"{item_id} has {count} rows" for item_id, count in sorted(rows.items()) if count > 1]
+    problems += [f"{item_id} has no row" for item_id in sorted(expected - rows)]
+    problems += [f"{item_id} is not a mature dev Item" for item_id in sorted(set(rows) - set(expected))]
+    return problems

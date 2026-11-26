@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from e2e_support import EXAMPLES, WORKLOAD, HypotrailNotReady, hypotrail, hypotrail_raw, table
+from e2e_support import EXAMPLES, WORKLOAD, HypotrailNotReady, hypotrail, hypotrail_raw, references_problems, table
 
 pytestmark = pytest.mark.xfail(
     strict=True,
@@ -15,22 +15,18 @@ pytestmark = pytest.mark.xfail(
 )
 
 
-def references_of(study, spec) -> set[str]:
+def references_of(study, spec) -> list[str]:
     [entry] = [artifact for artifact in spec["artifacts"] if artifact["ref"]["role"] == "references"]
     text = (study / entry["ref"]["path"]).read_text(encoding="utf-8")
     if entry["ref"]["path"].endswith(".csv"):
-        return {row["item_id"] for row in csv.DictReader(io.StringIO(text))}
-    return {json.loads(line)["item_id"] for line in text.splitlines() if line.strip()}
+        return [row["item_id"] for row in csv.DictReader(io.StringIO(text))]
+    return [json.loads(line)["item_id"] for line in text.splitlines() if line.strip()]
 
 
 def test_the_study_s_references_hold_one_row_per_mature_dev_item_and_no_immature_item(produced, tmp_path):
     study = tmp_path / "study"
     init = hypotrail("init", "--workload", WORKLOAD, "--study", study, "--examples-dir", EXAMPLES)
-    items = table(produced["build"] / "items.csv")
-    mature_dev = {row["item_id"] for row in items if row["partition"] == "dev" and row["mature"] == "true"}
-    immature = {row["item_id"] for row in items if row["mature"] == "false"}
-    held = references_of(study, init["study"])
-    assert held == mature_dev and not held & immature
+    assert references_problems(references_of(study, init["study"]), table(produced["build"] / "items.csv")) == []
 
 
 def test_importing_a_population_that_holds_an_immature_item_is_refused(produced, tmp_path):
