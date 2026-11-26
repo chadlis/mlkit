@@ -46,7 +46,8 @@ def test_each_end_to_end_test_is_a_strict_expected_failure_until_hypotrail_impor
         spec = importlib.util.spec_from_file_location(name[:-3], ROOT / "tests" / "e2e" / name)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        [mark] = [mark for mark in getattr(module, "pytestmark", []) if mark.name == "xfail"]
+        marks = module.pytestmark if isinstance(module.pytestmark, list) else [module.pytestmark]
+        [mark] = [mark for mark in marks if mark.name == "xfail"]
         assert mark.kwargs["strict"] is True, name
 
 

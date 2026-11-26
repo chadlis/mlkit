@@ -5,23 +5,39 @@ import json
 import sys
 from pathlib import Path
 
-from mlkit.errors import EXIT_INVALID, EXIT_OK, KitError
+from mlkit import build, export, fetch, frame, run
+from mlkit.errors import EXIT_HELD_OUT, EXIT_INVALID, EXIT_OK, KitError
 
 
 def _fetch(args) -> dict:
-    return {}
+    present = (args.data_dir / fetch.read_lock(args.lock)["local_path"]).exists()
+    path = fetch.fetch(args.lock, args.data_dir)
+    return {"message": f"{path} {'was in place and' if present else 'was downloaded and'} matches {args.lock}",
+            "path": str(path), "downloaded": not present}
 
 
 def _build(args) -> dict:
-    return {}
+    if args.held_out:
+        raise KitError("HELD_OUT_REFUSED", EXIT_HELD_OUT, "the held-out References are written by the evaluator entry point only",
+                       {"entry_point": "python -m mlkit.evaluator build"})
+    report = build.build(args.lock, args.data_dir, frame.load(args.frame), args.out)
+    rates = ", ".join(f"{as_of} {rate:.3f}" for as_of, rate in report["positive_rate"].items())
+    return {"message": f"{report['counts']['items']} Items in {args.out}; positive rate per dev date: {rates}",
+            "out": str(args.out), "frame_digest": report["frame_digest"], "counts": report["counts"],
+            "positive_rate": report["positive_rate"], "files": report["files"]}
 
 
 def _run(args) -> dict:
-    return {}
+    if not args.reference:
+        raise KitError("USAGE", EXIT_INVALID, "only --reference runs until the launcher exists")
+    line = run.run_reference(args.frame, args.build, args.workdir)
+    return {"message": f"{line['run_id']} counted: {line['metric']['name']} {line['metric']['value']}",
+            "run_id": line["run_id"], "metric": line["metric"]}
 
 
 def _export(args) -> dict:
-    return {}
+    result = export.export(args.run, args.workdir, args.out, args.without_settings)
+    return {"message": f"{result['items']} Items of {args.run} exported to {args.out}", **result}
 
 
 class _Parser(argparse.ArgumentParser):

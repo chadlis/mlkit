@@ -1,0 +1,91 @@
+"""The frozen frame (`frame.yaml`): the twin's task, its windows and its metric, and the digest that keys every run.
+
+The digest is the sha256 of the frame's values as canonical JSON (sorted keys, no spaces, dates as ISO text), so a
+comment or a reordering does not change it and any value does.
+"""
+
+import datetime as dt
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+from mlkit.errors import EXIT_INVALID, KitError
+
+
+@dataclass(frozen=True)
+class Frame:
+    values: dict
+    digest: str
+    as_of: tuple[dt.date, ...]
+    horizon: dt.timedelta
+    label_cutoff: dt.date
+    dev: tuple[dt.date, ...]
+    held_out: tuple[dt.date, ...]
+    fraction: float
+
+    def mature(self, as_of: dt.date) -> bool:
+        return as_of + self.horizon <= self.label_cutoff
+
+    def partition(self, as_of: dt.date) -> str:
+        """`dev`, `held_out`, or empty: an immature date, or one in no window."""
+        if not self.mature(as_of):
+            return ""
+        return "dev" if as_of in self.dev else "held_out" if as_of in self.held_out else ""
+
+
+def _plain(value):
+    if isinstance(value, dict):
+        return {str(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    if isinstance(value, dt.date):
+        return value.isoformat()
+    return value
+
+
+def digest_of(values: dict) -> str:
+    return hashlib.sha256(json.dumps(_plain(values), sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _months(first: dt.date, last: dt.date) -> tuple[dt.date, ...]:
+    dates, current = [], first
+    while current <= last:
+        dates.append(current)
+        current = dt.date(current.year + current.month // 12, current.month % 12 + 1, 1)
+    return tuple(dates)
+
+
+def _invalid(path: Path, why: str) -> KitError:
+    return KitError("FRAME_INVALID", EXIT_INVALID, f"{path}: {why}", {"frame": str(path)})
+
+
+def load(path: Path) -> Frame:
+    try:
+        values = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as error:
+        raise _invalid(path, f"not readable as YAML ({error})") from None
+    try:
+        dates = lambda part: (dt.date.fromisoformat(str(part["first"])), dt.date.fromisoformat(str(part["last"])))
+        first, last = dates(values["as_of"])
+        if values["as_of"]["step"] != "month" or first.day != 1:
+            raise ValueError("as_of steps by month from a first day of a month")
+        as_of = _months(first, last)
+        windows = {name: [d for d in as_of if dates(values["windows"][name])[0] <= d <= dates(values["windows"][name])[1]]
+                   for name in ("dev", "held_out")}
+        frame = Frame(values=_plain(values), digest=digest_of(values), as_of=as_of,
+                      horizon=dt.timedelta(days=int(values["horizon_days"])),
+                      label_cutoff=dt.date.fromisoformat(str(values["label_cutoff"])),
+                      dev=tuple(windows["dev"]), held_out=tuple(windows["held_out"]),
+                      fraction=float(values["metric"]["fraction"]))
+    except (KeyError, TypeError, ValueError) as error:
+        raise _invalid(path, f"lacks a usable value ({error})") from None
+    if not frame.dev or not frame.held_out:
+        raise _invalid(path, "a window holds no as-of date")
+    if not all(frame.mature(d) for d in frame.dev + frame.held_out):
+        raise _invalid(path, "a window holds an immature date")
+    if frame.dev[-1] + frame.horizon > frame.held_out[0]:
+        raise _invalid(path, "a dev label window closes after the first held-out date")
+    return frame

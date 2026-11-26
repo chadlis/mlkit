@@ -89,11 +89,11 @@ def test_two_builds_are_byte_identical(twin):
     assert all((first / name).read_bytes() == (second / name).read_bytes() for name in names)
 
 
-def test_the_build_reports_the_positive_rate_of_each_date_outside_the_held_out_windows(twin):
+def test_the_build_reports_the_positive_rate_of_each_dev_date_and_of_no_other_date(twin):
     code, printed = build(twin)
     assert code == 0
     rates = json.loads((twin["build"] / "build.json").read_text(encoding="utf-8"))["positive_rate"]
-    assert rates == {"2011-01-01": 0.5, "2011-02-01": 0.0, "2011-03-01": 0.0}
+    assert rates == {"2011-01-01": 0.5, "2011-02-01": 0.0}
     assert printed["details"]["positive_rate"] == rates
 
 

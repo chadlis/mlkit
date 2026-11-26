@@ -4,10 +4,11 @@ import csv
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLES = Path(os.environ.get("HYPOTRAIL_DIR", ROOT / "hypotrail")) / "examples"
+EXAMPLES = Path(os.environ.get("HYPOTRAIL_CHECKOUT", ROOT / "hypotrail")).resolve() / "examples"
 WORKLOAD = "online_retail_ii"
 
 
@@ -16,14 +17,14 @@ class HypotrailRefused(Exception):
 
 
 def kit(*args, cwd: Path) -> dict:
-    done = subprocess.run(["mlkit", *map(str, args), "--json"], cwd=cwd, capture_output=True, text=True)
+    done = subprocess.run([sys.executable, "-m", "mlkit.cli", *map(str, args), "--json"], cwd=cwd, capture_output=True, text=True)
     printed = json.loads(done.stdout)
     assert done.returncode == 0, printed
     return printed["details"]
 
 
 def hypotrail_raw(*args) -> tuple[int, dict]:
-    done = subprocess.run(["hypotrail", *map(str, args), "--json"], capture_output=True, text=True)
+    done = subprocess.run([sys.executable, "-m", "hypotrail", *map(str, args), "--json"], capture_output=True, text=True)
     try:
         printed = json.loads(done.stdout)
     except json.JSONDecodeError:

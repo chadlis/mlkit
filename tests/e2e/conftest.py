@@ -1,4 +1,4 @@
-"""The end-to-end tests run in `e2e.yml` only (`MLKIT_E2E=1`): on the twin downloaded by `mlkit fetch`, against the Hypotrail checkout of `hypotrail.pin` in `./hypotrail`."""
+"""The end-to-end tests run in `e2e.yml` only (`MLKIT_E2E=1`): on the twin downloaded by `mlkit fetch`, against the Hypotrail checkout of `hypotrail.pin` in `./hypotrail` (or `HYPOTRAIL_CHECKOUT`), installed with `uv pip install`."""
 
 import json
 import os
