@@ -6,7 +6,7 @@ It runs on a public twin only: Online Retail II, by Daqing Chen, from the UCI Ma
 
 ## Status
 
-Under construction. The builder, the frame, the reference run and the exporter run (chadlis/mlkit#3), and so do the launcher's pipelines, its exploration budget and its null run (chadlis/mlkit#4); the gate, the other stops, the roles, the decision log, the conductor and the evaluator job do not yet. The export follows the draft contract `contracts/ml-scores-1/`. The twin's task in `frame.yaml` is a proposal that awaits the owner (`docs/design.md`, "Open questions"). The end-to-end test with Hypotrail is a strict expected failure until Hypotrail's ranking Track imports, assesses and compares.
+Under construction. The builder, the frame, the reference run and the exporter run (chadlis/mlkit#3), and so do the launcher's pipelines, its exploration budget and its null run (chadlis/mlkit#4). The decision log with `decide` and `cite`, the stop files with their exit 3 and exit 5, and the gate's reader (chadlis/mlkit#5) run too; the gate has no committed `questions.yaml` yet and guards no command, and the "too good", stagnation and budget-reached stops are not built. The roles, the conductor and the evaluator job do not run yet. The export follows the draft contract `contracts/ml-scores-1/`. The twin's task in `frame.yaml` is a proposal that awaits the owner (`docs/design.md`, "Open questions"). The end-to-end test with Hypotrail is a strict expected failure until Hypotrail's ranking Track imports, assesses and compares.
 
 ## Layout
 
@@ -17,10 +17,11 @@ Planned modules are marked "later".
   - `fetch.py`, `xlsx.py`: the download of the twin against `data.lock.json`, and a standard-library reader of its `.xlsx`.
   - `build.py`: builds the entity × date panel of the twin from the downloaded file, by declared cleaning rules.
   - `frame.py`: the frozen frame (`frame.yaml`: entity, dates, horizon, label, windows, metric, budget) and its digest.
-  - `gate.py` (later): phase questions, answered by a person.
+  - `gate.py`: reads the phases of `questions.yaml` and the answers of `answers.yaml`, each a pointer to a line of the decision log; only a `HUMAN` line counts.
   - `run.py`: the launcher, the only way to fit and score: the reference rule or a pipeline, each with a null run under a permuted target; it checks the exploration budget before fitting and refuses a build that holds held-out References.
   - `roles.py` (later): the agent roles and the inputs each may read.
-  - `decisions.py` (later): the decision log, with its `HUMAN` and `PROXY` marks.
+  - `decisions.py`: the decision log, with its `HUMAN` and `PROXY` marks, and its citation. A process marked `conductor` or `evaluator` (`MLKIT_PROCESS`, inherited by its children) cannot write `HUMAN`.
+  - `stops.py`: the stop files under `stops/`, open until a `HUMAN` decision cites them.
   - `conductor.py` (later): the automatic loop, under budget.
   - `evaluator.py`: the entry point of the evaluator job, the only writer of the held-out References.
   - `export.py`: the score file per (entity, date) for Hypotrail.
@@ -28,7 +29,7 @@ Planned modules are marked "later".
 - `tests/`: offline tests on small synthetic frames; no network, no model call.
 - `tests/e2e/`: the end-to-end tests with Hypotrail, run by `e2e.yml` only.
 - `.github/workflows/`: `ci.yml` (pytest), `e2e.yml` (the end-to-end tests against the Hypotrail commit of `hypotrail.pin`) and, later, `evaluator.yml` (manual, in a protected environment). In `e2e.yml` the twin is downloaded by its own `fetch` job. If UCI cannot be reached, that job fails with "blocked: UCI download failed" and the `e2e` job shows as skipped, so a download outage is never read as a test result.
-- `decisions/log.jsonl`: the kit's decision log (`kit-decision/1`), written by hand until `decisions.py` exists.
+- `decisions/log.jsonl`: the kit's decision log (`kit-decision/1`), appended by `mlkit decide`.
 - `data.lock.json`, `frame.yaml`: the twin's source and digests, and the task.
 - `contracts/`: the file formats shared with Hypotrail and agentkit (JSON Schemas and examples), copied from their owners and pinned in `contracts.lock.json`.
 - `docs/design.md`: the bricks, the contract with Hypotrail, the wall, the decision log, the budget, the stops, and the two modes.
@@ -42,9 +43,13 @@ uv run mlkit run --reference        # preds/r-0001.csv.gz and a line in experime
 uv run mlkit run --pipeline examples/second.py   # counted against the exploration budget of frame.yaml (exit 8 beyond it)
 uv run mlkit run --pipeline examples/second.py --null   # permuted target: outside the chance band, the run stops (exit 3)
 uv run mlkit export --run r-0001    # export/: scores.csv, mapping.json, population.json
+uv run mlkit decide --mark proxy --rule NAME@VERSION --question TEXT --option TEXT --run r-0001   # a PROXY line in decisions/log.jsonl
+uv run mlkit decide --mark human --words-file FILE --question TEXT --option TEXT --stop STOP-r-0002   # a person's words, whole; resumes that stop
+uv run mlkit cite K-0002            # the kit-citation/1 line, once the log line is committed
+uv run mlkit gate --json            # the phase and its blocking questions without a HUMAN answer (exit 7)
 ```
 
-Each command takes `--json` and prints one object `{"ok", "code", "exit", "message", "details"}`. `data/`, `build/`, `preds/`, `experiments/` and `export/` are not committed.
+Each command takes `--json` and prints one object `{"ok", "code", "exit", "message", "details"}`. `data/`, `build/`, `preds/`, `experiments/`, `stops/` and `export/` are not committed. A fired stop (exit 3) writes `stops/STOP-<run>.json`, and every later run exits 5 until a `HUMAN` decision cites it.
 
 ## How it feeds Hypotrail
 

@@ -7,11 +7,12 @@ import argparse
 import sys
 from pathlib import Path
 
-from mlkit import build, frame
+from mlkit import build, decisions, frame
 from mlkit.errors import KitError
 
 
 def main(argv: list[str] | None = None) -> int:
+    decisions.enter_process("evaluator")
     parser = argparse.ArgumentParser(prog="python -m mlkit.evaluator")
     commands = parser.add_subparsers(dest="command", required=True)
     held_out = commands.add_parser("build", help="build the panel with the held-out References")

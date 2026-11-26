@@ -1,0 +1,192 @@
+"""The decision log (`decisions/log.jsonl`, `kit-decision/1`), its writer `mlkit decide`, and `mlkit cite` (`kit-citation/1`). Offline; no model call.
+
+The words files here are written for the tests and are no person's words."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import jsonschema
+import pytest
+
+from mlkit import decisions, evaluator
+from twin import cli
+
+ROOT = Path(__file__).resolve().parents[1]
+CONTRACT = ROOT / "contracts" / "kit-decision-1"
+LINE = jsonschema.Draft202012Validator(json.loads((CONTRACT / "line.schema.json").read_text(encoding="utf-8")),
+                                       format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER)
+CITATION = jsonschema.Draft202012Validator(json.loads((CONTRACT / "citation.schema.json").read_text(encoding="utf-8")))
+PR = "https://github.com/chadlis/mlkit/pull/12@fecebc54ef2c4dd7ff086c77b268800c25631737"
+WORDS = "Example words written for this test, not a person's:\n  resume, the gain was a data fix.  \n\n"
+
+
+@pytest.fixture(autouse=True)
+def no_process_marker(monkeypatch):
+    monkeypatch.setenv(decisions.PROCESS_VARIABLE, "")  # recorded first, so a marker a test's code sets is removed after it
+    monkeypatch.delenv(decisions.PROCESS_VARIABLE)
+
+
+@pytest.fixture
+def kit(tmp_path):
+    """A workdir with one counted run in its registry and one stop file, as the launcher writes them."""
+    (tmp_path / "experiments").mkdir()
+    (tmp_path / "experiments" / "registry.jsonl").write_text(json.dumps({"run_id": "r-0001", "status": "counted"}) + "\n", encoding="utf-8")
+    (tmp_path / "stops").mkdir()
+    (tmp_path / "stops" / "STOP-r-0002.json").write_text(json.dumps({"id": "STOP-r-0002", "rule": "null-hypergeometric-z@1", "run": "r-0002"}),
+                                                       encoding="utf-8")
+    words = tmp_path / "words.txt"
+    words.write_text(WORDS, encoding="utf-8")
+    return {"root": tmp_path, "words": words}
+
+
+def log(kit):
+    path = kit["root"] / "decisions" / "log.jsonl"
+    return [json.loads(text) for text in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+def decide(kit, *args):
+    return cli("decide", "--question", "Resume after stop STOP-r-0002?", "--option", "resume", *args, "--workdir", kit["root"])
+
+
+def proxy(kit, *extra):
+    return decide(kit, "--mark", "proxy", "--rule", "keep-higher-dev-score@1", "--run", "r-0001", *extra)
+
+
+def human(kit, *extra):
+    return decide(kit, "--mark", "human", "--words-file", kit["words"], "--stop", "STOP-r-0002", *extra)
+
+
+def git(root, *args):
+    done = subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", *args], cwd=root,
+                          capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
+def test_every_line_decide_writes_and_every_committed_line_validate_against_the_kit_decision_schema(kit):
+    assert proxy(kit)[0] == 0
+    assert human(kit, "--pull-request", PR)[0] == 0
+    assert human(kit)[0] == 0
+    written = log(kit)
+    assert [(line["id"], line["mark"]) for line in written] == [("K-0001", "PROXY"), ("K-0002", "HUMAN"), ("K-0003", "HUMAN")]
+    committed = [json.loads(text) for text in (ROOT / "decisions" / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+    for line in written + committed:
+        assert not list(LINE.iter_errors(line)), line
+
+
+def test_a_proxy_decision_without_a_rule_or_with_words_is_refused_and_writes_nothing(kit):
+    assert decide(kit, "--mark", "proxy", "--run", "r-0001")[:1] == (2,)
+    assert decide(kit, "--mark", "proxy", "--run", "r-0001")[1]["code"] == "PROXY_WITHOUT_RULE"
+    code, printed = proxy(kit, "--words-file", kit["words"])
+    assert (code, printed["code"]) == (2, "PROXY_WITH_WORDS")
+    assert log(kit) == []
+    code, printed = proxy(kit)
+    assert code == 0, printed
+    assert log(kit)[0]["rule"] == "keep-higher-dev-score@1" and log(kit)[0]["by"] == "cli"
+
+
+def test_a_human_decision_without_a_words_file_or_with_a_rule_is_refused_and_writes_nothing(kit):
+    code, printed = decide(kit, "--mark", "human", "--stop", "STOP-r-0002")
+    assert (code, printed["code"]) == (2, "HUMAN_WITHOUT_WORDS")
+    code, printed = human(kit, "--rule", "keep-higher-dev-score@1")
+    assert (code, printed["code"]) == (2, "HUMAN_WITH_RULE")
+    empty = kit["root"] / "empty.txt"
+    empty.write_text(" \n", encoding="utf-8")
+    code, printed = decide(kit, "--mark", "human", "--words-file", empty, "--stop", "STOP-r-0002")
+    assert (code, printed["code"]) == (2, "HUMAN_WITHOUT_WORDS")
+    assert log(kit) == []
+
+
+def test_a_human_line_holds_the_words_of_its_file_whole(kit):
+    assert human(kit)[0] == 0
+    [line] = log(kit)
+    assert line["words"] == WORDS and "rule" not in line
+
+
+def test_a_decision_must_cite_a_run_the_registry_holds_a_stop_file_or_a_pull_request_in_its_form(kit):
+    assert decide(kit, "--mark", "proxy", "--rule", "keep-higher-dev-score@1")[1]["code"] == "SOURCE_MISSING"
+    assert proxy(kit, "--run", "r-0009")[1]["code"] == "RUN_UNKNOWN"
+    assert human(kit, "--stop", "STOP-r-0009")[1]["code"] == "STOP_UNKNOWN"
+    assert human(kit, "--pull-request", "https://github.com/chadlis/mlkit/pull/12")[1]["code"] == "PULL_REQUEST_FORM"
+    assert log(kit) == []
+
+
+@pytest.mark.parametrize("process", ["conductor", "evaluator"])
+def test_the_conductor_s_and_the_evaluator_s_processes_cannot_write_human_and_their_proxy_lines_name_them(kit, process):
+    env = {**os.environ, decisions.PROCESS_VARIABLE: process}
+    common = ["--question", "Resume after stop STOP-r-0002?", "--option", "resume", "--workdir", str(kit["root"]), "--json"]
+    done = subprocess.run([sys.executable, "-m", "mlkit.cli", "decide", "--mark", "human", "--words-file", str(kit["words"]),
+                           "--stop", "STOP-r-0002", *common], env=env, capture_output=True, text=True)
+    assert (done.returncode, json.loads(done.stdout)["code"]) == (2, "HUMAN_REFUSED"), done.stdout
+    assert log(kit) == []
+    with pytest.raises(decisions.KitError) as refused:
+        decisions.append(kit["root"], question="q", option="o", mark="HUMAN", words_file=kit["words"], source={"stop": "STOP-r-0002"}, by=process)
+    assert refused.value.code == "HUMAN_REFUSED"
+    done = subprocess.run([sys.executable, "-m", "mlkit.cli", "decide", "--mark", "proxy", "--rule", "keep-higher-dev-score@1",
+                           "--run", "r-0001", *common], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout
+    assert [line["by"] for line in log(kit)] == [process]
+
+
+def test_the_evaluator_entry_point_marks_its_process_so_neither_it_nor_a_child_can_write_human(kit, monkeypatch):
+    assert evaluator.main(["build", "--lock", str(kit["root"] / "missing.json"), "--out", str(kit["root"] / "build")]) != 0
+    assert os.environ.get(decisions.PROCESS_VARIABLE) == "evaluator"
+    code, printed = human(kit)
+    assert (code, printed["code"]) == (2, "HUMAN_REFUSED")
+    done = subprocess.run([sys.executable, "-m", "mlkit.cli", "decide", "--mark", "human", "--words-file", str(kit["words"]), "--stop", "STOP-r-0002",
+                           "--question", "q", "--option", "o", "--workdir", str(kit["root"]), "--json"], capture_output=True, text=True)
+    assert json.loads(done.stdout)["code"] == "HUMAN_REFUSED"
+    with pytest.raises(decisions.KitError):
+        decisions.enter_process("cli")
+    assert log(kit) == []
+
+
+def test_cite_prints_a_kit_citation_of_a_line_that_exists_at_the_cited_kit_commit_and_refuses_one_that_does_not(kit):
+    git(kit["root"], "init", "-q")
+    git(kit["root"], "commit", "-q", "--allow-empty", "-m", "start")
+    assert proxy(kit)[0] == 0
+    code, printed = cli("cite", "K-0001", "--workdir", kit["root"])
+    assert (code, printed["code"]) == (2, "CITED_LINE_NOT_COMMITTED")
+    git(kit["root"], "add", "decisions/log.jsonl")
+    git(kit["root"], "commit", "-q", "-m", "the decision")
+    code, printed = cli("cite", "K-0001", "--workdir", kit["root"])
+    assert code == 0, printed
+    citation = printed["details"]["citation"]
+    assert not list(CITATION.iter_errors(citation))
+    head = git(kit["root"], "rev-parse", "HEAD")
+    assert citation == f"kit:chadlis/mlkit@{head}:decisions/log.jsonl#K-0001;mark=PROXY;level=none"
+    at_commit = [json.loads(text) for text in git(kit["root"], "show", f"{head}:decisions/log.jsonl").splitlines()]
+    assert [line for line in at_commit if line["id"] == "K-0001"] == log(kit)
+    assert cli("cite", "K-0002", "--workdir", kit["root"])[1]["code"] == "DECISION_UNKNOWN"
+
+
+def test_cite_in_text_mode_prints_the_citation_alone(kit):
+    git(kit["root"], "init", "-q")
+    assert human(kit, "--pull-request", PR)[0] == 0
+    git(kit["root"], "add", "decisions/log.jsonl")
+    git(kit["root"], "commit", "-q", "-m", "the decision")
+    done = subprocess.run([sys.executable, "-m", "mlkit.cli", "cite", "K-0001", "--workdir", str(kit["root"])], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == f"kit:chadlis/mlkit@{git(kit['root'], 'rev-parse', 'HEAD')}:decisions/log.jsonl#K-0001;mark=HUMAN;level=pr\n"
+
+
+@pytest.mark.parametrize("mark, source, level", [
+    ("HUMAN", {"pull_request": PR}, "pr"),
+    ("HUMAN", {"stop": "STOP-r-0002", "pull_request": PR}, "pr"),
+    ("HUMAN", {"pull_request": "https://github.com/chadlis/mlkit/pull/12"}, "relayed"),
+    ("HUMAN", {"pull_request": "http://github.com/chadlis/mlkit/pull/12@fecebc54ef2c4dd7ff086c77b268800c25631737"}, "relayed"),
+    ("HUMAN", {"pull_request": PR + "0"}, "relayed"),
+    ("HUMAN", {"pull_request": PR.upper()}, "relayed"),
+    ("HUMAN", {"stop": "STOP-r-0002"}, "relayed"),
+    ("PROXY", {"pull_request": PR}, "none"),
+    ("PROXY", {"run": "r-0001"}, "none"),
+])
+def test_the_level_is_pr_only_for_a_human_line_citing_a_pull_request_in_the_adr_0006_form(mark, source, level):
+    assert decisions.level({"mark": mark, "source": source}) == level
+
+
+def test_no_line_stores_a_level(kit):
+    assert proxy(kit)[0] == 0 and human(kit, "--pull-request", PR)[0] == 0
+    assert all("level" not in line for line in log(kit))

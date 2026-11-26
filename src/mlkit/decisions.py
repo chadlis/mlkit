@@ -1,0 +1,149 @@
+"""The decision log, `decisions/log.jsonl` in the form `kit-decision/1`, and its citation `kit-citation/1` (`contracts/kit-decision-1/`).
+
+The writing process is named by `MLKIT_PROCESS`: unset or `cli` for the `mlkit` command, `conductor` or `evaluator` once
+`enter_process` has marked a process. The marker is inherited by every child process, and a marked process cannot unmark
+itself. A line's level is derived from its mark and source when it is cited, never stored."""
+
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+from mlkit.errors import EXIT_INVALID, KitError
+
+LOG = Path("decisions") / "log.jsonl"
+STOPS = Path("stops")
+REGISTRY = Path("experiments") / "registry.jsonl"
+KIT = "chadlis/mlkit"
+SCHEMA_VERSION = "kit-decision/1"
+PROCESS_VARIABLE = "MLKIT_PROCESS"
+PROCESSES = ("cli", "conductor", "evaluator")
+RULE = re.compile(r"[a-z0-9_-]+@[0-9]+")
+PULL_REQUEST = re.compile(r"https://github\.com/[^/]+/[^/]+/pull/[0-9]+@[0-9a-f]{40}")
+ID = re.compile(r"K-[0-9]{4,}")
+
+
+def _refused(code: str, message: str, details: dict | None = None) -> KitError:
+    return KitError(code, EXIT_INVALID, message, details)
+
+
+def process() -> str:
+    """The process that writes: `cli` unless a marker says otherwise. An unknown marker is refused rather than read as `cli`."""
+    role = os.environ.get(PROCESS_VARIABLE) or "cli"
+    if role not in PROCESSES:
+        raise _refused("PROCESS_UNKNOWN", f"{PROCESS_VARIABLE}={role} names no writer of the log: {', '.join(PROCESSES)}")
+    return role
+
+
+def enter_process(role: str) -> None:
+    """Marks this process and its children as `role`. A process marked `conductor` or `evaluator` stays so."""
+    current = process()
+    if current != "cli" and current != role:
+        raise _refused("PROCESS_MARKED", f"this process is the {current}'s and cannot become the {role}'s")
+    os.environ[PROCESS_VARIABLE] = role
+
+
+def lines(workdir: Path) -> list[dict]:
+    path = workdir / LOG
+    if not path.exists():
+        return []
+    return [json.loads(text) for text in path.read_text(encoding="utf-8").splitlines() if text.strip()]
+
+
+def level(line: dict) -> str:
+    """`pr` for a `HUMAN` line whose `source.pull_request` has the form of ADR 0006 in chadlis/hypotrail, `relayed` for any other
+    `HUMAN` line, `none` for a `PROXY` line."""
+    if line["mark"] != "HUMAN":
+        return "none"
+    cited = line["source"].get("pull_request")
+    return "pr" if isinstance(cited, str) and PULL_REQUEST.fullmatch(cited) else "relayed"
+
+
+def _source(workdir: Path, source: dict) -> dict:
+    source = {key: value for key, value in source.items() if value is not None}
+    if not source:
+        raise _refused("SOURCE_MISSING", "a decision cites a run, a stop or a pull request: give --run, --stop or --pull-request")
+    if "run" in source:
+        path = workdir / REGISTRY
+        runs = [json.loads(text)["run_id"] for text in path.read_text(encoding="utf-8").splitlines() if text.strip()] if path.exists() else []
+        if source["run"] not in runs:
+            raise _refused("RUN_UNKNOWN", f"{source['run']} is not in {path}", {"run": source["run"]})
+    if "stop" in source and not (workdir / STOPS / f"{source['stop']}.json").is_file():
+        raise _refused("STOP_UNKNOWN", f"no stop file {STOPS / source['stop']}.json in {workdir}", {"stop": source["stop"]})
+    if "pull_request" in source and not PULL_REQUEST.fullmatch(source["pull_request"]):
+        raise _refused("PULL_REQUEST_FORM", "a pull request is cited as https://github.com/<owner>/<repo>/pull/<n>@<40-hex merge commit>",
+                       {"pull_request": source["pull_request"]})
+    return source
+
+
+def _words(words_file: Path | None) -> str:
+    if words_file is None:
+        raise _refused("HUMAN_WITHOUT_WORDS", "a HUMAN decision needs --words-file: the person's own words, in a file the person wrote")
+    try:
+        words = words_file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise _refused("WORDS_UNREADABLE", f"{words_file} cannot be read as UTF-8 text ({error})", {"words_file": str(words_file)}) from None
+    if not words.strip():
+        raise _refused("HUMAN_WITHOUT_WORDS", f"{words_file} holds no words", {"words_file": str(words_file)})
+    return words
+
+
+def append(workdir: Path, *, question: str, option: str, mark: str, source: dict, by: str,
+           rule: str | None = None, words_file: Path | None = None) -> dict:
+    """Appends one line to the log and returns it. `HUMAN` is refused unless `by` is `cli` and this process is unmarked."""
+    if not question.strip() or not option.strip():
+        raise _refused("DECISION_EMPTY", "a decision names its question and the option kept")
+    if mark == "PROXY":
+        if rule is None:
+            raise _refused("PROXY_WITHOUT_RULE", "a PROXY decision names its rule: --rule NAME@VERSION")
+        if words_file is not None:
+            raise _refused("PROXY_WITH_WORDS", "a PROXY decision holds a rule, not a person's words")
+        if not RULE.fullmatch(rule):
+            raise _refused("RULE_FORM", f"{rule} is not NAME@VERSION (lower case, digits, - and _)", {"rule": rule})
+    elif mark == "HUMAN":
+        if by != "cli" or process() != "cli":
+            raise _refused("HUMAN_REFUSED", f"the {by if by != 'cli' else process()}'s process cannot write HUMAN", {"by": by, "process": process()})
+        if rule is not None:
+            raise _refused("HUMAN_WITH_RULE", "a HUMAN decision holds the person's words, not a rule")
+    else:
+        raise _refused("MARK_UNKNOWN", f"{mark} is neither HUMAN nor PROXY")
+    if by not in PROCESSES:
+        raise _refused("PROCESS_UNKNOWN", f"{by} names no writer of the log: {', '.join(PROCESSES)}")
+    source = _source(workdir, source)
+    words = _words(words_file) if mark == "HUMAN" else None
+    written = lines(workdir)
+    number = max((int(line["id"][2:]) for line in written), default=0) + 1
+    line = {"schema_version": SCHEMA_VERSION, "id": f"K-{number:04d}", "time": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "question": question, "option": option, "mark": mark,
+            **({"rule": rule} if mark == "PROXY" else {"words": words}), "source": source, "by": by}
+    path = workdir / LOG
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(line, ensure_ascii=False) + "\n")
+    return line
+
+
+def _git(workdir: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=workdir, capture_output=True, text=True)
+
+
+def cite(workdir: Path, decision_id: str) -> str:
+    """The `kit-citation/1` line of a decision, at the commit checked out in `workdir`, which must hold that line as it is now."""
+    if not ID.fullmatch(decision_id):
+        raise _refused("DECISION_ID_FORM", f"{decision_id} is not K-NNNN", {"id": decision_id})
+    found = [line for line in lines(workdir) if line["id"] == decision_id]
+    if not found:
+        raise _refused("DECISION_UNKNOWN", f"{decision_id} is not in {workdir / LOG}", {"id": decision_id})
+    [line] = found
+    head = _git(workdir, "rev-parse", "HEAD")
+    commit = head.stdout.strip()
+    if head.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise _refused("KIT_COMMIT_UNKNOWN", f"{workdir} has no commit checked out: a citation names the kit commit", {"workdir": str(workdir)})
+    shown = _git(workdir, "show", f"{commit}:{LOG.as_posix()}")
+    at_commit = [json.loads(text) for text in shown.stdout.splitlines() if text.strip()] if shown.returncode == 0 else []
+    if line not in at_commit:
+        raise _refused("CITED_LINE_NOT_COMMITTED", f"{decision_id} is not at commit {commit} as it is in the log: commit the log, then cite",
+                       {"id": decision_id, "kit_commit": commit})
+    return f"kit:{KIT}@{commit}:{LOG.as_posix()}#{decision_id};mark={line['mark']};level={level(line)}"

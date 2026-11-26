@@ -20,12 +20,14 @@ from fractions import Fraction
 from pathlib import Path
 
 from mlkit import frame as frames
-from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_HELD_OUT, EXIT_INVALID, EXIT_STOP, KitError
+from mlkit import stops
+from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_HELD_OUT, EXIT_INVALID, EXIT_OPEN_STOP, EXIT_STOP, KitError
 
 PREDS_COLUMNS = ["entity_id", "as_of", "window", "mature", "label", "score"]
 REGISTRY = Path("experiments") / "registry.jsonl"
 HELD_OUT = "references-held_out.csv"
 NULL_RULE, NULL_Z, NULL_SEED = "null-hypergeometric-z@1", 3, 0
+CANDIDATES_RULE = "candidates-unchanged@1"
 
 
 def recall_at_top(rows, fraction: float) -> tuple[float | None, dict[str, float | None]]:
@@ -229,6 +231,10 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
     elif pipeline:
         base["pipeline"] = str(pipeline)
     try:
+        blocking = stops.open_stops(workdir)
+        if blocking:
+            raise KitError("STOP_OPEN", EXIT_OPEN_STOP, f"{', '.join(blocking)} open: a stop is resumed only by a HUMAN decision that cites it",
+                           {"open_stops": blocking})
         report = _checked_build(build_dir, frame)
         candidates = [None]
         if pipeline:
@@ -244,6 +250,12 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
     except KitError as error:
         _append(workdir, {**base, "status": "refused", "code": error.code, "message": error.message, **error.details})
         raise
+    if pipeline and getattr(module, "CANDIDATES", [{}]) != candidates:
+        message = f"{pipeline} declared {len(candidates)} candidates when the budget was checked, and holds others once imported"
+        stop_id = stops.fire(workdir, run_id, CANDIDATES_RULE, "CANDIDATES_CHANGED", message)
+        _append(workdir, {**base, "status": "stopped", "code": "CANDIDATES_CHANGED", "message": message, "stop": stop_id,
+                          "candidates_declared": len(candidates)})
+        raise KitError("CANDIDATES_CHANGED", EXIT_STOP, message, {"run_id": run_id, "stop": stop_id})
     rows, labels = _panel(build_dir)
     if null:
         labels = _permuted(rows, labels)
@@ -276,11 +288,11 @@ def _null_line(workdir: Path, frame: frames.Frame, base: dict, rows: list[dict],
     line = {**base, "status": "passed" if passed else "stopped", "candidates_compared": 0, "metric": farthest,
             "null": {"rule": NULL_RULE, "seed": NULL_SEED, "expected": expected, "low": low, "high": high, "passed": passed,
                      "values": [metric["value"] for metric in metrics]}}
+    message = f"under a permuted target the run scores {farthest['value']}, outside the chance band [{low:.4f}, {high:.4f}]: it learns from noise"
     if not passed:
         line["code"] = "NULL_NOT_AT_CHANCE"
+        line["stop"] = stops.fire(workdir, base["run_id"], NULL_RULE, "NULL_NOT_AT_CHANCE", message)
     _append(workdir, line)
     if not passed:
-        raise KitError("NULL_NOT_AT_CHANCE", EXIT_STOP,
-                       f"under a permuted target the run scores {farthest['value']}, outside the chance band [{low:.4f}, {high:.4f}]: it learns from noise",
-                       {"run_id": base["run_id"], "null": line["null"]})
+        raise KitError("NULL_NOT_AT_CHANCE", EXIT_STOP, message, {"run_id": base["run_id"], "null": line["null"], "stop": line["stop"]})
     return line

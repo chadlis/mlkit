@@ -2,7 +2,7 @@
 
 import json
 import os
-import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -23,10 +23,10 @@ def pytest_collection_modifyitems(config, items):
 
 @pytest.fixture(scope="session")
 def produced(tmp_path_factory):
-    """`mlkit build`, `mlkit run --reference`, `mlkit run --pipeline examples/second.py` and an `mlkit export` of each on the twin, in a scratch directory. A kit failure here is an error, never the expected failure."""
-    work = tmp_path_factory.mktemp("kit")
-    for name in ("data.lock.json", "frame.yaml"):
-        shutil.copy(ROOT / name, work / name)
+    """`mlkit build`, `mlkit run --reference`, `mlkit run --pipeline examples/second.py` and an `mlkit export` of each on the twin, in a
+    scratch clone of the kit, whose commits a citation of its decision log can name. A kit failure here is an error, never the expected failure."""
+    work = tmp_path_factory.mktemp("kit") / "mlkit"
+    subprocess.run(["git", "clone", "--quiet", str(ROOT), str(work)], check=True)
     data = ROOT / "data"
     kit("build", "--data-dir", data, "--out", work / "build", cwd=work)
     reference = kit("run", "--reference", "--build", work / "build", cwd=work)
