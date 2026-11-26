@@ -1,0 +1,127 @@
+# mlkit design
+
+This is the contract of the kit. It says what each brick does and never does, what the kit hands to Hypotrail, who may read what, how decisions are marked, what bounds the spending, where the kit stops, and how a person or the conductor drives it.
+
+The kit is the producer side: its agents propose, its launcher fits, scores and counts, and a retained candidate leaves as a score file. Hypotrail is the evaluator side: it imports the scores, scores them against its References, compares two candidates under one protocol and records the decision. Nothing flows back from Hypotrail into the kit's agents except what a person chooses to tell them.
+
+The public twin is Online Retail II (UCI Machine Learning Repository, dataset 502): the transactions of an online retailer from December 2009 to December 2011, with cancellations, placeholder codes and lines without a customer. It is under CC BY 4.0; the kit cites it (Chen, D. (2012). Online Retail II [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5CG6D), downloads it, checks it against a lock, and commits none of it.
+
+## 1. The bricks
+
+| Brick | Does | Never does |
+|---|---|---|
+| **Builder** (`build.py`) | Downloads the twin, checks its digest against `data.lock.json`, cleans it by declared rules, and builds the entity × date panel: one row per (customer, as-of date), features from data before the date, the label from the horizon after it, and a maturity flag | Uses data after the as-of date in a feature; writes held-out labels where the kit's agents can read them; commits the data |
+| **Frame** (`frame.py`, `frame.yaml`) | Freezes the entity, the as-of dates, the horizon, the label, the dev windows, the held-out dates, the metric, the budget and the stop thresholds; its digest keys every run | Changes without a commit and a new digest; is edited by an agent without a `HUMAN` answer |
+| **Gate** (`gate.py`, `questions.yaml`, `answers.yaml`) | Lists the blocking questions per phase (framing, data, target, modelling, evaluation) and which commands each phase opens | Counts an answer not marked `HUMAN`; counts an example answer |
+| **Launcher** (`run.py`) | The only way to fit and score. Runs `--reference`, `--pipeline PATH`, or `--null` (permuted target); checks the feature registry, the leakage screen and the budget before fitting; appends each run, refused ones included, to `experiments/registry.jsonl` | Reads held-out labels; fits a raw grid search it cannot count; spends beyond the budget; lets a run start while a stop is open |
+| **Roles** (`roles.py`) | Declares the agent roles and the files each may read: `data-analyst`, `explorer`, `feature-builder`, `leak-reviewer`, `validator`, `pedagogue`. A role receives a bundle of its allowed inputs, with their digests | Hands a role a file outside its list; shows the leak reviewer the results; lets a role change its own inputs |
+| **Decision log** (`decisions.py`) | Appends the kit's protocol decisions, each marked `HUMAN` or `PROXY` | Lets a `PROXY` decision stand without its rule; lets the conductor write `HUMAN`; writes into a Hypotrail Study |
+| **Conductor** (`conductor.py`) | In automatic mode, asks the roles for candidates and runs them through the launcher, within the budget; records rule-based choices as `PROXY`; parks on a stop | Answers a gate question; resumes a stop; raises the budget; calls the evaluator job |
+| **Evaluator job** (`evaluator.py`, `.github/workflows/evaluator.yml`) | The only reader of held-out labels: it scores a frozen candidate on the held-out dates, within its reading budget, and publishes an aggregate report | Runs from a local session; shows per-entity held-out results to an agent; reads a candidate made after the first reading |
+| **Exporter** (`export.py`) | Writes the score file per (entity, date) of a retained run, and the mapping and population files Hypotrail reads | Writes a label into the export; edits a score; exports a run that was refused or not counted |
+| **Status** (`mlkit status`, `mlkit gate`) | Read-only: runs, comparisons spent of the budget, open stops, gate state, decisions and their marks | Writes anything |
+
+## 2. The contract with Hypotrail
+
+### 2.1 Inside the kit: one file per (entity, date)
+
+Each scored run writes `preds/<run_id>.csv.gz`: `entity_id`, `as_of`, `window`, `mature` (whether the horizon has elapsed), `label` (dev windows only), `score`. This file stays in the kit.
+
+### 2.2 To Hypotrail: the export
+
+`mlkit export --run RUN_ID` reads that file and writes, for one Partition:
+
+- `scores.csv`: one row per (entity, date) Item, its Item ID and its score, and no label;
+- `mapping.json`: the column names, the dataset digest, and what the kit declares about itself (the kit commit, the run id, the frame digest, the number of candidates compared before this one);
+- `population.json`: the Item IDs of the Partition.
+
+Then:
+
+```
+hypotrail import ml --study STUDY --source scores.csv --mapping mapping.json --population population.json --request-id ID
+hypotrail assess ...
+hypotrail compare --study STUDY --control ASSESSMENT_ID --candidate ASSESSMENT_ID
+hypotrail report --study STUDY --out report.html
+```
+
+**What is not fixed yet.** Hypotrail's `import ml` today accepts only its temporal regression Track: a mapping with `row_id`, `y_pred` and `dataset_sha256`, a population of Item IDs of one Partition, and a Workload whose data lock matches. No Hypotrail Workload holds Online Retail II, and no Track scores (entity, date) rankings. The Item ID format, the score column, the Partitions and the digest the mapping must declare are set by that future Track's contract. The export's columns are fixed when it is written; see "Open questions".
+
+What the Study records of the kit is what the mapping declares (`declared`) or what it cannot establish (`unknown`); nothing is `verified`.
+
+## 3. The wall
+
+| Who | dev features and labels | dev results | held-out features | held-out labels | held-out per-entity results | held-out aggregate report |
+|---|---|---|---|---|---|---|
+| `data-analyst`, `feature-builder`, `explorer` | read, by role list | aggregates | never | never | never | after the decision only, if a person shares it |
+| `leak-reviewer` | the feature registry and the pipeline code | never | never | never | never | never |
+| `validator`, `pedagogue` | by role list | aggregates | never | never | never | after the decision only |
+| Conductor | through the launcher only | registry | never | never | never | never |
+| Agent guide (the person's chat session) | read | read | never | never | never | read |
+| The person | read | read | read | in the evaluator job | after the decision | read |
+| Evaluator job | — | — | read | read | writes, inside the job | writes |
+
+Hypotrail's References (the labels it scores against) are read by Hypotrail only; on held-out dates, only inside the evaluator job.
+
+**What holds, and what does not.**
+- The launcher and the roles refuse held-out files by path and by digest: a refusal in code, testable. It is a guard, not a wall: a process with a terminal can read any file it can reach.
+- On the twin, the whole dataset is public. The kit demonstrates the pattern; it protects nothing that is not already public.
+- A real wall comes from the place: held-out labels stored where only the evaluator job's identity can read them, and a job identity the agents do not have. The workflow runs in a protected GitHub environment with a required reviewer; the storage and the identities are the deploying team's to provide.
+
+## 4. The decision log
+
+`decisions.jsonl`, one JSON object per decision:
+
+| Field | Value |
+|---|---|
+| `id`, `time` | A sequence id and a UTC timestamp |
+| `question`, `option` | What was decided (a gate question, a stop, a candidate kept), and the option kept |
+| `mark` | `HUMAN` or `PROXY` |
+| `rule` | `PROXY` only, required: the rule applied, by name and version |
+| `words` | `HUMAN` only, required: the person's own words, whole, read from a file the person wrote |
+| `source` | What the decision cites: a run, a stop, a pull request |
+| `by` | The process that wrote the line (`conductor`, `cli`) |
+
+- A `PROXY` line without a `rule`, or a `HUMAN` line without `words`, is refused.
+- The conductor's process refuses to write `HUMAN`, whatever it is given. An escalation parks the branch and waits; it is never answered by a rule.
+- Gate answers count only when `HUMAN`. A `PROXY` answer may be proposed and shown; it opens nothing.
+- `HUMAN` means "a person's words were transcribed"; it does not authenticate anyone. The authenticated act is a pull request merged from a human account. The log says which.
+- These marks belong to the kit. They never become Decisions in a Hypotrail Study, and a Hypotrail Decision never becomes a kit mark: the two are reviewed apart.
+
+## 5. The budget
+
+In `frame.yaml`, so any change gives a new frame digest and goes through a pull request:
+
+- **exploration budget**: the number of candidate comparisons allowed on the dev windows. A run that tunes compares several candidates and is counted for all of them. The count is checked before fitting: a run that would overshoot is refused and recorded, not started.
+- **held-out readings**: the number of evaluator readings allowed on the held-out dates (one by default). After a first reading, the acceptance rule cannot change, and a later reading must be of a candidate that existed before the first.
+- **compute ceiling**: wall-clock seconds and runs per conductor cycle.
+
+## 6. The stops
+
+The launcher's exit codes, after the ancestor kit:
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done |
+| 2 | No reference run for this frame, or the reference does not conform |
+| 3 | A stop rule fired: a gain above the "too good" threshold, stagnation over N runs, the budget reached, or a candidate count that changed between check and fit |
+| 4 | A feature refused: not in the registry, or predictive alone beyond the leakage threshold without a written acknowledgement |
+| 5 | An open stop blocks new runs |
+| 6 | Data not produced by the traced build, unregistered columns, or the data contract broken |
+| 7 | Gate: a blocking question has no `HUMAN` answer |
+| 8 | Budget: this run would compare more candidates than the budget has left |
+| 9 | Held-out data refused outside the evaluator job |
+
+A stop is resumed only by a `HUMAN` decision that cites it. The null run (permuted target) must score at chance; if it does not, the pipeline learns from noise and the run stops.
+
+## 7. Driving the kit
+
+**Accompanied.** The person works in a chat session (the agent guide) with the kit's repository open. Before proposing a run, the guide reads `mlkit status` and `mlkit gate`: runs left in the budget, open stops, the phase. The person asks for a candidate; the guide asks the `explorer` role for a pipeline, or the person writes it. The launcher runs it and counts it. The guide then points to the registry line and the report; it shows numbers where they are written and does not retype them. A retained candidate is exported and imported into a dev Study of Hypotrail, where the person compares and decides in their own words. The guide says who made each choice: the person, a role, a `PROXY` rule, or the launcher.
+
+**Automatic.** The conductor runs alone: it asks the roles for candidates, runs them through the launcher within the budget, records each rule-based choice as `PROXY`, and parks on any stop, gate, budget limit or reserved decision. It never reads held-out data and never starts the evaluator job. When the person returns, the agent guide reads the registry and the log and tells what happened: runs spent, `PROXY` decisions, parked stops, what waits for them. The guide does not iterate in this mode.
+
+**The held-out reading**, in both modes, is the evaluator job, started by a person.
+
+## Open questions
+
+1. **The export format.** Hypotrail has no Track or Workload for (entity, date) scores on Online Retail II yet. The kit's first ticket cannot produce a file Hypotrail imports end to end on the twin until one exists.
+2. **The twin's task.** The label, the horizon and the as-of dates of the twin are not written here: which task the public twin carries is the owner's to accept.
