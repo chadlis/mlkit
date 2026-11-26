@@ -57,3 +57,13 @@ def test_each_end_to_end_test_is_a_strict_expected_failure_until_hypotrail_impor
 def test_no_committed_code_imports_a_model_client():
     code = [ROOT / path for path in tracked() if path.endswith(".py")]
     assert code and not [path for path in code if re.search(r"^\s*(import|from)\s+(anthropic|openai)\b", path.read_text(encoding="utf-8"), re.M)]
+
+
+def test_a_failed_download_is_its_own_blocked_job_and_the_end_to_end_job_is_then_skipped():
+    jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "e2e.yml").read_text(encoding="utf-8"))["jobs"]
+    assert set(jobs) == {"fetch", "e2e"} and jobs["e2e"]["needs"] == "fetch"
+    fetch_runs = "\n".join(step.get("run", "") for step in jobs["fetch"]["steps"])
+    assert "mlkit fetch" in fetch_runs and "blocked: UCI download failed" in fetch_runs and "exit 1" in fetch_runs
+    assert not [step for step in jobs["fetch"]["steps"] if step.get("continue-on-error")]
+    e2e_runs = "\n".join(step.get("run", "") for step in jobs["e2e"]["steps"])
+    assert "pytest tests/e2e" in e2e_runs and "pytest" not in fetch_runs

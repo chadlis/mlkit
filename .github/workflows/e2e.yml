@@ -18,7 +18,30 @@ permissions:
   contents: read
 
 jobs:
+  # The twin's download is its own job. When UCI cannot be reached it fails with "blocked: UCI download failed",
+  # and the e2e job, which needs it, shows as skipped: an outage is never read as a red or a green test.
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+      # Downloaded once per lock: the cache key is the lock's digest, and mlkit fetch checks the file either way.
+      - uses: actions/cache@v4
+        with:
+          path: data
+          key: twin-${{ hashFiles('data.lock.json') }}
+      - run: |
+          if ! uv run --locked mlkit fetch; then
+            echo "::error title=blocked::blocked: UCI download failed"
+            echo "blocked: UCI download failed" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
   e2e:
+    needs: fetch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,14 +60,13 @@ jobs:
           python-version: "3.13"
       - run: uv sync --locked
       - run: uv pip install ./hypotrail
-      # The twin is downloaded once per lock: the cache key is the lock's digest, and mlkit fetch checks the file either way.
-      - uses: actions/cache@v4
+      # The twin the fetch job checked; this job never downloads it.
+      - uses: actions/cache/restore@v4
         with:
           path: data
           key: twin-${{ hashFiles('data.lock.json') }}
-      # A failed download fails this step, so the job is blocked, never green.
-      - run: uv run --locked --no-sync mlkit fetch
-      # Offline after the download: no secret is passed, so no live model call can run here (AGENTS.md).
+          fail-on-cache-miss: true
+      # Offline: no secret is passed, so no live model call can run here (AGENTS.md).
       # --no-sync keeps the Hypotrail installed above, which the lock does not hold.
       - run: uv run --locked --no-sync pytest tests/e2e -rxX
         env:

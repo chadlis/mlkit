@@ -26,7 +26,7 @@ Planned modules are marked "later".
   - `export.py`: the score file per (entity, date) for Hypotrail.
 - `tests/`: offline tests on small synthetic frames; no network, no model call.
 - `tests/e2e/`: the end-to-end tests with Hypotrail, run by `e2e.yml` only.
-- `.github/workflows/`: `ci.yml` (pytest), `e2e.yml` (the end-to-end tests against the Hypotrail commit of `hypotrail.pin`) and, later, `evaluator.yml` (manual, in a protected environment).
+- `.github/workflows/`: `ci.yml` (pytest), `e2e.yml` (the end-to-end tests against the Hypotrail commit of `hypotrail.pin`) and, later, `evaluator.yml` (manual, in a protected environment). In `e2e.yml` the twin is downloaded by its own `fetch` job. If UCI cannot be reached, that job fails with "blocked: UCI download failed" and the `e2e` job shows as skipped, so a download outage is never read as a test result.
 - `data.lock.json`, `frame.yaml`: the twin's source and digests, and the task.
 - `contracts/`: the file formats shared with Hypotrail and agentkit (JSON Schemas and examples), copied from their owners and pinned in `contracts.lock.json`.
 - `docs/design.md`: the bricks, the contract with Hypotrail, the wall, the decision log, the budget, the stops, and the two modes.
