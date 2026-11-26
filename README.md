@@ -6,7 +6,7 @@ It runs on a public twin only: Online Retail II (UCI Machine Learning Repository
 
 ## Status
 
-Under construction. Nothing runs yet: this repository holds the design (`docs/design.md`) and an empty package skeleton. The format Hypotrail will import, and the twin's task, are open (`docs/design.md`, "Open questions").
+Under construction. Nothing runs yet: this repository holds the design (`docs/design.md`) and an empty package skeleton. The format Hypotrail will import is a draft contract in `contracts/ml-scores-1/`; the twin's task is proposed and awaits the owner (`docs/design.md`, "Open questions").
 
 ## Planned layout
 
@@ -22,6 +22,7 @@ Under construction. Nothing runs yet: this repository holds the design (`docs/de
   - `export.py`: the score file per (entity, date) for Hypotrail.
 - `tests/`: offline tests on small synthetic frames; no network, no model call.
 - `.github/workflows/`: `ci.yml` (pytest) and, later, `evaluator.yml` (manual, in a protected environment).
+- `contracts/`: the file formats shared with Hypotrail and agentkit (JSON Schemas and examples), copied from their owners and pinned in `contracts.lock.json`.
 - `docs/design.md`: the bricks, the contract with Hypotrail, the wall, the decision log, the budget, the stops, and the two modes.
 
 ## How it feeds Hypotrail
@@ -32,7 +33,7 @@ hypotrail import ml --study STUDY --source scores.csv --mapping mapping.json --p
 hypotrail assess / compare / report
 ```
 
-Hypotrail's `import ml` accepts only its temporal regression Track today; a ranking Track for (entity, date) scores is planned there. Until it exists, the export's exact columns are not fixed.
+Hypotrail's `import ml` accepts only its temporal regression Track today; a ranking Track for (entity, date) scores is planned there. The export's columns are fixed by the draft contract `ml-scores/1` (`contracts/ml-scores-1/`).
 
 ## Install
 
