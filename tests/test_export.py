@@ -2,7 +2,6 @@
 
 import csv
 import gzip
-import hashlib
 import json
 
 from twin import build, cli, export, run_reference, sha256
@@ -48,19 +47,21 @@ def test_without_settings_leaves_settings_out_of_the_mapping_only(twin):
 
 
 def test_a_sentinel_label_planted_in_the_panel_is_in_no_file_of_the_export(twin):
-    run_id = counted_run(twin)
-    preds = twin["root"] / "preds" / f"{run_id}.csv.gz"
-    with gzip.open(preds, "rt", encoding="utf-8", newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    assert all(SENTINEL not in value for row in rows for value in row.values())
-    with gzip.open(preds, "wt", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(rows[0]), lineterminator="\n")
-        writer.writeheader()
-        writer.writerows({**row, "label": SENTINEL} for row in rows)
-    registry = twin["root"] / "experiments" / "registry.jsonl"
-    line = json.loads(registry.read_text(encoding="utf-8"))
-    registry.write_text(json.dumps({**line, "preds_sha256": hashlib.sha256(preds.read_bytes()).hexdigest()}) + "\n", encoding="utf-8")
-    assert export(twin, run_id)[0] == 0
+    assert build(twin)[0] == 0
+    references = twin["build"] / "references-dev.csv"
+    text = references.read_text(encoding="utf-8")
+    assert SENTINEL not in text
+    planted = text.replace(",1\n", f",{SENTINEL}\n").replace(",0\n", f",{SENTINEL}\n")
+    references.write_text(planted, encoding="utf-8")
+    report = twin["build"] / "build.json"
+    build_json = json.loads(report.read_text(encoding="utf-8"))
+    build_json["files"]["references-dev.csv"] = sha256(references)
+    report.write_text(json.dumps(build_json), encoding="utf-8")
+    code, printed = run_reference(twin)
+    assert code == 0
+    with gzip.open(twin["root"] / "preds" / f"{printed['details']['run_id']}.csv.gz", "rt", encoding="utf-8", newline="") as handle:
+        assert {row["label"] for row in csv.DictReader(handle)} == {SENTINEL}  # the plant reached the file the exporter reads
+    assert export(twin, printed["details"]["run_id"])[0] == 0
     files = sorted(twin["export"].iterdir())
     assert [path.name for path in files] == ["mapping.json", "population.json", "scores.csv"]
     assert all(SENTINEL not in path.read_text(encoding="utf-8") for path in files)
