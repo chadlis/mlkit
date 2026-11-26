@@ -1,4 +1,4 @@
-"""The exporter: `scores.csv`, `mapping.json` and `population.json` of a counted run, in the form of `ml-scores/1` (`contracts/ml-scores-1/`).
+"""The exporter: `scores.csv`, `mapping.json` and `population.json` of a counted reference or pipeline run, in the form of `ml-scores/1` (`contracts/ml-scores-1/`).
 
 It reads the run's preds and its registry line only, and writes no label: the score file holds `item_id` and `score`, the
 score as the run wrote it, never rounded or rescaled."""
@@ -13,7 +13,8 @@ from pathlib import Path
 from mlkit.errors import EXIT_INVALID, KitError
 from mlkit.run import registry_lines
 
-MODEL = {"reference": "mlkit reference: recency rule"}
+def _model(line: dict) -> str:
+    return "mlkit reference: recency rule" if line["kind"] == "reference" else f"mlkit pipeline: {line['pipeline']}"
 
 
 def _refused(code: str, message: str, run_id: str) -> KitError:
@@ -25,15 +26,17 @@ def export(run_id: str, workdir: Path, out: Path, without_settings: bool = False
     if not lines:
         raise _refused("RUN_NOT_COUNTED", f"{run_id} is not in the registry: only a counted run is exported", run_id)
     line = lines[-1]
-    if line["status"] != "counted":
+    if line["status"] == "refused":
         raise _refused("RUN_REFUSED", f"{run_id} was refused ({line.get('code')}): only a counted run is exported", run_id)
+    if line["status"] != "counted":
+        raise _refused("RUN_NOT_EXPORTABLE", f"{run_id} is a {line['kind']} run, {line['status']}: only a counted run is exported", run_id)
     preds = workdir / line["preds"]
     if not preds.exists() or hashlib.sha256(preds.read_bytes()).hexdigest() != line["preds_sha256"]:
         raise _refused("PREDS_CHANGED", f"{line['preds']} is not the file {run_id} wrote", run_id)
     with gzip.open(preds, "rt", encoding="utf-8", newline="") as handle:
         rows = [(f"{row['entity_id']}@{row['as_of']}", row["score"]) for row in csv.DictReader(handle)
                 if row["window"] == "dev" and row["mature"] == "true"]
-    mapping = {"row_id": "item_id", "y_pred": "score", "dataset_sha256": line["dataset_sha256"], "model": MODEL[line["kind"]],
+    mapping = {"row_id": "item_id", "y_pred": "score", "dataset_sha256": line["dataset_sha256"], "model": _model(line),
                "generated_at": line["time"], "historical_protocol": "none", "tool_use": "none"}
     if not without_settings:
         mapping["settings"] = {"kit_commit": line["kit_commit"], "run_id": run_id, "frame_digest": line["frame_digest"],

@@ -89,7 +89,7 @@ windows:
   dev: {first: 2011-01-01, last: 2011-02-01}
   held_out: {first: 2011-04-01, last: 2011-04-01}
 metric: {name: recall_at_top_fraction, fraction: 0.5, per: as_of, aggregate: mean}
-budget: {held_out_readings: 1}
+budget: {held_out_readings: 1, exploration_comparisons: 4, compute: {wall_seconds: 60, runs_per_cycle: 3}}
 """
 
 
@@ -163,6 +163,26 @@ def build(twin, *extra):
 
 def run_reference(twin):
     return cli("run", "--reference", "--frame", twin["frame"], "--build", twin["build"], "--workdir", twin["root"])
+
+
+def run(twin, *args):
+    """`mlkit run ARGS` on the twin's frame, build and workdir."""
+    return cli("run", *args, "--frame", twin["frame"], "--build", twin["build"], "--workdir", twin["root"])
+
+
+def wide_lines(customers: int = 200) -> list[Line]:
+    """One sheet of `customers` customers who all bought on 2010-12-10: the even ones buy again in the label window of
+    2011-01-01, every third one in that of 2011-02-01. Wide enough for the null run's band to tell a leak from chance."""
+    lines = []
+    for i in range(customers):
+        customer = str(20000 + i)
+        lines.append(Line(f"6{i:05d}", customer, T("2010-12-10 10:00")))
+        if i % 2 == 0:
+            lines.append(Line(f"7{i:05d}", customer, T("2011-01-10 10:00")))
+        if i % 3 == 0:
+            lines.append(Line(f"8{i:05d}", customer, T("2011-02-10 10:00")))
+    lines.append(Line("900000", "29999", T("2011-05-15 18:00")))  # the last observed day
+    return lines
 
 
 def export(twin, run_id, *extra):

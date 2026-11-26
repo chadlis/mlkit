@@ -6,24 +6,25 @@ It runs on a public twin only: Online Retail II, by Daqing Chen, from the UCI Ma
 
 ## Status
 
-Under construction. The builder, the frame, the reference run and the exporter run (chadlis/mlkit#3); the gate, the launcher's budget and stops, the roles, the decision log, the conductor and the evaluator job do not yet. The export follows the draft contract `contracts/ml-scores-1/`. The twin's task in `frame.yaml` is a proposal that awaits the owner (`docs/design.md`, "Open questions"). The end-to-end test with Hypotrail is a strict expected failure until Hypotrail's ranking Track imports, assesses and compares.
+Under construction. The builder, the frame, the reference run and the exporter run (chadlis/mlkit#3), and so do the launcher's pipelines, its exploration budget and its null run (chadlis/mlkit#4); the gate, the other stops, the roles, the decision log, the conductor and the evaluator job do not yet. The export follows the draft contract `contracts/ml-scores-1/`. The twin's task in `frame.yaml` is a proposal that awaits the owner (`docs/design.md`, "Open questions"). The end-to-end test with Hypotrail is a strict expected failure until Hypotrail's ranking Track imports, assesses and compares.
 
 ## Layout
 
 Planned modules are marked "later".
 
 - `src/mlkit/`: the package.
-  - `cli.py`: the `mlkit` command: `fetch`, `build`, `run --reference`, `export`.
+  - `cli.py`: the `mlkit` command: `fetch`, `build`, `run --reference | --pipeline PATH [--null]`, `export`.
   - `fetch.py`, `xlsx.py`: the download of the twin against `data.lock.json`, and a standard-library reader of its `.xlsx`.
   - `build.py`: builds the entity × date panel of the twin from the downloaded file, by declared cleaning rules.
-  - `frame.py`: the frozen frame (`frame.yaml`: entity, dates, horizon, label, windows, metric, budget) and its digest; stop thresholds later.
+  - `frame.py`: the frozen frame (`frame.yaml`: entity, dates, horizon, label, windows, metric, budget) and its digest.
   - `gate.py` (later): phase questions, answered by a person.
-  - `run.py`: the reference run today; later the launcher, the only way to fit and score a pipeline.
+  - `run.py`: the launcher, the only way to fit and score: the reference rule or a pipeline, each with a null run under a permuted target; it checks the exploration budget before fitting and refuses a build that holds held-out References.
   - `roles.py` (later): the agent roles and the inputs each may read.
   - `decisions.py` (later): the decision log, with its `HUMAN` and `PROXY` marks.
   - `conductor.py` (later): the automatic loop, under budget.
   - `evaluator.py`: the entry point of the evaluator job, the only writer of the held-out References.
   - `export.py`: the score file per (entity, date) for Hypotrail.
+- `examples/`: pipelines the launcher runs; `second.py` is the end-to-end test's second candidate.
 - `tests/`: offline tests on small synthetic frames; no network, no model call.
 - `tests/e2e/`: the end-to-end tests with Hypotrail, run by `e2e.yml` only.
 - `.github/workflows/`: `ci.yml` (pytest), `e2e.yml` (the end-to-end tests against the Hypotrail commit of `hypotrail.pin`) and, later, `evaluator.yml` (manual, in a protected environment). In `e2e.yml` the twin is downloaded by its own `fetch` job. If UCI cannot be reached, that job fails with "blocked: UCI download failed" and the `e2e` job shows as skipped, so a download outage is never read as a test result.
@@ -37,6 +38,8 @@ Planned modules are marked "later".
 uv run mlkit fetch                  # downloads the twin once into data/, checked against data.lock.json
 uv run mlkit build                  # build/: items.csv, features.csv, references-dev.csv, build.json
 uv run mlkit run --reference        # preds/r-0001.csv.gz and a line in experiments/registry.jsonl
+uv run mlkit run --pipeline examples/second.py   # counted against the exploration budget of frame.yaml (exit 8 beyond it)
+uv run mlkit run --pipeline examples/second.py --null   # permuted target: outside the chance band, the run stops (exit 3)
 uv run mlkit export --run r-0001    # export/: scores.csv, mapping.json, population.json
 ```
 

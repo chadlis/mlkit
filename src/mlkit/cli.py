@@ -28,11 +28,12 @@ def _build(args) -> dict:
 
 
 def _run(args) -> dict:
-    if not args.reference:
-        raise KitError("USAGE", EXIT_INVALID, "only --reference runs until the launcher exists")
-    line = run.run_reference(args.frame, args.build, args.workdir)
-    return {"message": f"{line['run_id']} counted: {line['metric']['name']} {line['metric']['value']}",
-            "run_id": line["run_id"], "metric": line["metric"]}
+    if args.reference == bool(args.pipeline):
+        raise KitError("USAGE", EXIT_INVALID, "a run takes exactly one of --reference or --pipeline PATH, with --null as a modifier")
+    line = run.launch(args.frame, args.build, args.workdir, args.pipeline, args.null)
+    said = f"null run {'at chance' if line['null']['passed'] else 'outside chance'}" if args.null else "counted"
+    return {"message": f"{line['run_id']} {said}: {line['metric']['name']} {line['metric']['value']}",
+            "run_id": line["run_id"], "metric": line["metric"], **({"null": line["null"]} if args.null else {})}
 
 
 def _export(args) -> dict:
@@ -66,8 +67,10 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--out", type=Path, default=Path("build"), metavar="DIR")
     build.add_argument("--held-out", action="store_true", help="refused here (exit 9): only the evaluator entry point writes the held-out References")
 
-    run = command("run", "score the reference rule on the dev windows, and count the run", _run)
+    run = command("run", "fit and score the reference rule or a pipeline on the dev windows, and count the run", _run)
     run.add_argument("--reference", action="store_true", help="the reference rule (recency)")
+    run.add_argument("--pipeline", type=Path, metavar="PATH", help="a pipeline module: fit and score on the dev windows")
+    run.add_argument("--null", action="store_true", help="with --reference or --pipeline: permuted target, must score at chance")
     run.add_argument("--frame", type=Path, default=Path("frame.yaml"), metavar="FRAME")
     run.add_argument("--build", type=Path, default=Path("build"), metavar="DIR")
     run.add_argument("--workdir", type=Path, default=Path("."), metavar="DIR", help="where preds/ and experiments/registry.jsonl live")
