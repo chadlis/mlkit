@@ -35,13 +35,16 @@ def test_the_end_to_end_workflow_runs_the_e2e_tests_against_the_pinned_hypotrail
     assert "secrets." not in text
     steps = [step for job in workflow["jobs"].values() for step in job["steps"]]
     [checkout] = [step for step in steps if step.get("with", {}).get("repository") == "chadlis/hypotrail"]
-    assert checkout["with"]["path"] == "hypotrail" and "hypotrail.pin" in text
+    [pin] = [step for step in steps if step.get("id") == "pin"]
+    assert "hypotrail.pin" in pin["run"] and "HYPOTRAIL_REF" in pin["run"]
+    assert checkout["with"]["path"] == "hypotrail" and checkout["with"]["ref"] == "${{ steps.pin.outputs.ref }}"
     runs = "\n".join(step.get("run", "") for step in steps)
     assert "uv pip install ./hypotrail" in runs and "mlkit fetch" in runs and "pytest tests/e2e" in runs
     assert re.fullmatch(r"[0-9a-f]{40}\n", (ROOT / "hypotrail.pin").read_text(encoding="utf-8"))
 
 
-def test_each_end_to_end_test_is_a_strict_expected_failure_until_hypotrail_imports_assesses_and_compares():
+def test_each_end_to_end_test_is_a_strict_expected_failure_until_hypotrail_imports_assesses_and_compares(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "tests" / "e2e"))
     for name in ("test_dev_end_to_end.py", "test_references.py"):
         spec = importlib.util.spec_from_file_location(name[:-3], ROOT / "tests" / "e2e" / name)
         module = importlib.util.module_from_spec(spec)
