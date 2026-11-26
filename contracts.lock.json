@@ -4,28 +4,28 @@
       "name": "ml-scores/1",
       "version": 1,
       "owner": "chadlis/hypotrail",
-      "owner_commit": "fd6a0fe144e0ba104efe16745e7519eaa35354e8",
-      "sha256": "f2cffcc284dd3204e66a88427e06925b51ba35ad7ec957df7988a74e6be80b9b"
+      "owner_commit": "b53e4aff6b8f701df154d032005a19356047fbe5",
+      "sha256": "4c55e051f957ccaeb7759958a8c6446f3638c9b3b54548de4c3dc55f57c0f0ec"
     },
     {
       "name": "kit-decision/1",
       "version": 1,
       "owner": "chadlis/agentkit",
-      "owner_commit": "58de732637bf18f764497090f8f6d7bef27ba0e2",
+      "owner_commit": "326a25b96522e2eb726ebb69c81ad07d0f48f379",
       "sha256": "5a4f2cd6b9d9f53fc695b2db0c731f6b4096c38c69148ad3f75617d62afc04dd"
     },
     {
       "name": "kit-aggregate/1",
       "version": 1,
       "owner": "chadlis/agentkit",
-      "owner_commit": "58de732637bf18f764497090f8f6d7bef27ba0e2",
+      "owner_commit": "326a25b96522e2eb726ebb69c81ad07d0f48f379",
       "sha256": "0ce12be2e866455b881b5192b8ced91d40c0714081c18ba1941ba20c569517e1"
     },
     {
       "name": "kit-status/1",
       "version": 1,
       "owner": "chadlis/agentkit",
-      "owner_commit": "58de732637bf18f764497090f8f6d7bef27ba0e2",
+      "owner_commit": "326a25b96522e2eb726ebb69c81ad07d0f48f379",
       "sha256": "8f4c17645bdc7247168a01a035347f4c5fa3f52a8798f2a5532c5143734b2730"
     }
   ]
