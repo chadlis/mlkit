@@ -1,0 +1,55 @@
+"""Rules on the committed files: the twin's lock, the end-to-end workflow and its pin, and no raw data. Offline; no model call."""
+
+import importlib.util
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def tracked():
+    return subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
+
+
+def test_the_lock_names_the_public_twin_with_its_archive_and_file_digests():
+    [source] = json.loads((ROOT / "data.lock.json").read_text(encoding="utf-8"))["sources"]
+    assert source["download_url"] == "https://archive.ics.uci.edu/static/public/502/online+retail+ii.zip"
+    assert source["doi"] == "10.24432/C5CG6D" and source["license"] == "CC-BY-4.0"
+    assert all(re.fullmatch(r"[0-9a-f]{64}", source[key]) for key in ("archive_sha256", "sha256"))
+
+
+def test_no_raw_data_is_committed():
+    assert not [path for path in tracked() if path.startswith("data/") or path.endswith((".xlsx", ".zip", ".csv.gz"))]
+
+
+def test_the_end_to_end_workflow_runs_the_e2e_tests_against_the_pinned_hypotrail_and_passes_no_secret():
+    text = (ROOT / ".github" / "workflows" / "e2e.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    triggers = workflow[True]  # YAML reads the key `on` as true
+    assert set(triggers) == {"pull_request", "push", "workflow_dispatch"} and triggers["push"] == {"branches": ["main"]}
+    assert "hypotrail_ref" in triggers["workflow_dispatch"]["inputs"]
+    assert "secrets." not in text
+    steps = [step for job in workflow["jobs"].values() for step in job["steps"]]
+    [checkout] = [step for step in steps if step.get("with", {}).get("repository") == "chadlis/hypotrail"]
+    assert checkout["with"]["path"] == "hypotrail" and "hypotrail.pin" in text
+    runs = "\n".join(step.get("run", "") for step in steps)
+    assert "uv pip install ./hypotrail" in runs and "mlkit fetch" in runs and "pytest tests/e2e" in runs
+    assert re.fullmatch(r"[0-9a-f]{40}\n", (ROOT / "hypotrail.pin").read_text(encoding="utf-8"))
+
+
+def test_each_end_to_end_test_is_a_strict_expected_failure_until_hypotrail_imports_assesses_and_compares():
+    for name in ("test_dev_end_to_end.py", "test_references.py"):
+        spec = importlib.util.spec_from_file_location(name[:-3], ROOT / "tests" / "e2e" / name)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        [mark] = [mark for mark in getattr(module, "pytestmark", []) if mark.name == "xfail"]
+        assert mark.kwargs["strict"] is True, name
+
+
+def test_no_committed_code_imports_a_model_client():
+    code = [ROOT / path for path in tracked() if path.endswith(".py")]
+    assert code and not [path for path in code if re.search(r"^\s*(import|from)\s+(anthropic|openai)\b", path.read_text(encoding="utf-8"), re.M)]

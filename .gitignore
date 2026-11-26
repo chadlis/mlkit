@@ -3,3 +3,9 @@ __pycache__/
 .venv/
 .pytest_cache/
 dist/
+data/
+build/
+preds/
+experiments/
+export/
+hypotrail/
