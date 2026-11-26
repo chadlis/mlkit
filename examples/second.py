@@ -1,8 +1,8 @@
 """A second pipeline for the end-to-end test: the dev positive rate of the Items with as many past invoices, learnt on the
 dates whose labels have closed, with the more recent purchase ranked first between equal rates.
 
-A pipeline holds `CANDIDATES` (parameter sets; the launcher counts each against the budget), `fit(train, params)` and
-`score(model, rows)`. `train` holds rows with their features and `label`; `rows` holds the same features without it."""
+A pipeline holds `CANDIDATES` (a literal list of parameter sets, read without running the module, so the launcher counts
+each against the budget before any of its code runs), `fit(train, params)` and `score(model, rows)`. `train` holds rows with their features and `label`; `rows` holds the same features without it."""
 
 CANDIDATES = [{"cap": 10}]
 

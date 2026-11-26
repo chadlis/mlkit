@@ -2,6 +2,7 @@
 
 import io
 import json
+import math
 import subprocess
 import sys
 
@@ -14,7 +15,7 @@ TUNED = '''
 from pathlib import Path
 
 FITS = Path(__file__).with_suffix(".fits")
-CANDIDATES = [{"weight": weight} for weight in (1, 2, 3)]
+CANDIDATES = [{"weight": 1}, {"weight": 2}, {"weight": 3}]
 
 
 def fit(train, params):
@@ -27,7 +28,7 @@ def score(model, rows):
     return [-model * row["recency_days"] + (model == 2) * row["frequency"] for row in rows]
 '''
 
-PAIR = TUNED.replace("for weight in (1, 2, 3)", "for weight in (1, 2)")
+PAIR = TUNED.replace(', {"weight": 3}]', "]")
 
 # Scores each Item by the label it saw for the same Item ID in training: at chance unless training holds the scored Items.
 MEMORY = '''
@@ -116,6 +117,49 @@ def test_the_chance_band_is_the_hypergeometric_mean_and_three_standard_errors():
     assert expected == 0.5
     assert abs(high - (0.5 + 3 * (1 / 24) ** 0.5)) < 1e-12 and abs(low - (0.5 - 3 * (1 / 24) ** 0.5)) < 1e-12
 
+
+
+def test_the_chance_band_over_two_dates_divides_the_standard_error_by_the_number_of_dates():
+    # d: n = 10, P = 4, k = ceil(0.3 * 10) = 3: E = 0.3, Var = 3 * 7 * 6 / (100 * 9 * 4) = 0.035.
+    # e: n = 4, P = 1, k = ceil(0.3 * 4) = 2: E = 0.5, Var = 2 * 2 * 3 / (16 * 3 * 1) = 0.25.
+    # D = 2: mean E = 0.4, half-width = 3 * sqrt(0.035 + 0.25) / 2 = 1.5 * sqrt(0.285) = 0.80078...
+    rows = [("d", 1)] * 4 + [("d", 0)] * 6 + [("e", 1)] + [("e", 0)] * 3
+    expected, low, high = launcher.chance_band(rows, 0.3)
+    assert abs(expected - 0.4) < 1e-12
+    assert abs(high - 1.2007808689) < 1e-9 and abs(low - (-0.4007808689)) < 1e-9
+
+
+def test_a_run_refused_by_the_budget_executes_none_of_the_pipeline_s_code(twin):
+    assert build(twin)[0] == 0
+    marker = twin["root"] / "imported"
+    greedy = pipeline(twin, "greedy", f"""
+from pathlib import Path
+Path({str(marker)!r}).write_text("imported")
+CANDIDATES = [{{}}, {{}}, {{}}, {{}}, {{}}]
+
+
+def fit(train, params):
+    return None
+
+
+def score(model, rows):
+    return [0.0 for row in rows]
+""")
+    code, printed = run(twin, "--pipeline", greedy)
+    assert (code, printed["code"]) == (8, "BUDGET_EXCEEDED")
+    assert registry(twin)[-1]["status"] == "refused"
+    assert not marker.exists()
+
+
+def test_a_pipeline_whose_import_raises_is_refused_with_a_code_in_the_registry(twin):
+    assert build(twin)[0] == 0
+    broken = pipeline(twin, "broken", 'CANDIDATES = [{}]\nraise ValueError("not a pipeline")\n')
+    done = subprocess.run([sys.executable, "-m", "mlkit.cli", "run", "--pipeline", broken, "--frame", twin["frame"], "--build", twin["build"],
+                           "--workdir", twin["root"], "--json"], capture_output=True, text=True)
+    assert done.returncode == 2, done.stderr
+    assert json.loads(done.stdout)["code"] == "PIPELINE_INVALID"
+    line = registry(twin)[-1]
+    assert (line["status"], line["code"]) == ("refused", "PIPELINE_INVALID")
 
 @pytest.mark.parametrize("args", [["--null"], [], ["--reference", "--pipeline", "x.py"]])
 def test_a_run_without_exactly_one_of_reference_or_pipeline_exits_2(twin, args):

@@ -4,6 +4,7 @@ Every run appends its line, refused ones included, to `experiments/registry.json
 of the mature dev Items. The held-out References are refused before any file of the build is read, and the exploration
 budget is checked before any fit."""
 
+import ast
 import csv
 import importlib.util
 import datetime as dt
@@ -157,18 +158,41 @@ def _permuted(rows: list[dict], labels: list[int]) -> list[int]:
     return shuffled
 
 
+def _invalid_pipeline(path: Path, why: str) -> KitError:
+    return KitError("PIPELINE_INVALID", EXIT_INVALID, f"{path}: {why}", {"pipeline": str(path)})
+
+
+def _declared_candidates(path: Path) -> list[dict]:
+    """The pipeline's `CANDIDATES`, read from its source without running it, so the budget is checked before any of its code runs.
+
+    It must be a literal list of parameter dicts; a pipeline without it has one candidate, `{}`."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    except (OSError, UnicodeDecodeError, SyntaxError, ValueError) as error:
+        raise _invalid_pipeline(path, f"cannot be read as Python ({error})") from None
+    found = [node.value for node in tree.body if isinstance(node, ast.Assign)
+             and any(isinstance(target, ast.Name) and target.id == "CANDIDATES" for target in node.targets)]
+    if not found:
+        return [{}]
+    try:
+        candidates = ast.literal_eval(found[-1])
+    except ValueError:
+        raise _invalid_pipeline(path, "CANDIDATES must be a literal list of dicts") from None
+    if not isinstance(candidates, list) or not candidates or not all(isinstance(params, dict) for params in candidates):
+        raise _invalid_pipeline(path, "CANDIDATES must be a non-empty literal list of dicts")
+    return candidates
+
+
 def _load_pipeline(path: Path):
     try:
         spec = importlib.util.spec_from_file_location(f"mlkit_pipeline_{_sha256(path)[:12]}", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-    except OSError:
-        raise KitError("PIPELINE_INVALID", EXIT_INVALID, f"{path} cannot be read as a pipeline", {"pipeline": str(path)}) from None
-    candidates = getattr(module, "CANDIDATES", [{}])
-    if not (callable(getattr(module, "fit", None)) and callable(getattr(module, "score", None))) or not candidates:
-        raise KitError("PIPELINE_INVALID", EXIT_INVALID, f"{path} needs fit(train, params), score(model, rows) and a non-empty CANDIDATES",
-                       {"pipeline": str(path)})
-    return module, list(candidates)
+    except Exception as error:  # the pipeline's own code: whatever it raises, the run is refused and recorded
+        raise _invalid_pipeline(path, f"its import raised {type(error).__name__}: {error}") from None
+    if not (callable(getattr(module, "fit", None)) and callable(getattr(module, "score", None))):
+        raise _invalid_pipeline(path, "it needs fit(train, params) and score(model, rows)")
+    return module
 
 
 def _pipeline_scores(module, params: dict, rows: list[dict], labels: list[int], horizon: dt.timedelta) -> list:
@@ -208,13 +232,15 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
         report = _checked_build(build_dir, frame)
         candidates = [None]
         if pipeline:
-            module, candidates = _load_pipeline(pipeline)
+            candidates = _declared_candidates(pipeline)
             base["code_sha256"] = _sha256(pipeline)
         spent, planned = _spent(workdir, frame), 0 if null or not pipeline else len(candidates)
         if spent + planned > frame.exploration_comparisons:
             raise KitError("BUDGET_EXCEEDED", EXIT_BUDGET,
                            f"{spent} of {frame.exploration_comparisons} comparisons are spent and this run would compare {planned}",
                            {"comparisons_spent": spent, "candidates_planned": planned, "comparisons_allowed": frame.exploration_comparisons})
+        if pipeline:
+            module = _load_pipeline(pipeline)
     except KitError as error:
         _append(workdir, {**base, "status": "refused", "code": error.code, "message": error.message, **error.details})
         raise
