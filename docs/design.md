@@ -44,7 +44,7 @@ hypotrail compare --study STUDY --control ASSESSMENT_ID --candidate ASSESSMENT_I
 hypotrail report --study STUDY --out report.html
 ```
 
-**What is not fixed yet.** Hypotrail's `import ml` today accepts only its temporal regression Track: a mapping with `row_id`, `y_pred` and `dataset_sha256`, a population of Item IDs of one Partition, and a Workload whose data lock matches. No Hypotrail Workload holds Online Retail II, and no Track scores (entity, date) rankings. The Item ID format, the score column, the Partitions and the digest the mapping must declare are set by that future Track's contract. The export's columns are fixed when it is written; see "Open questions".
+**The contract.** The export is `ml-scores/1`, and the builder's `items.csv` and References files are `ranking-items/1` and `ranking-reference/1`. They are owned by Hypotrail and copied in `contracts/ml-scores-1/` (D-172 on chadlis/hypotrail#75). The score file has the shape `import ml` already reads: a mapping with `row_id: item_id`, `y_pred: score` and `dataset_sha256` (the digest of `items.csv`), an Item ID `<entity_id>@<as_of>`, and a population of one Partition. The contract is a draft until Hypotrail's ranking Track contract (M0) accepts it. No Hypotrail Workload holds Online Retail II yet, and no Track scores (entity, date) rankings: until one does (M1, M2), the end-to-end test is a strict expected failure. Until M1, Hypotrail refuses a mapping that holds `settings` (`MAPPING_KEY_UNKNOWN`). The exporter's `--without-settings` serves that window only.
 
 What the Study records of the kit is what the mapping declares (`declared`) or what it cannot establish (`unknown`); nothing is `verified`.
 
@@ -69,7 +69,7 @@ Hypotrail's References (the labels it scores against) are read by Hypotrail only
 
 ## 4. The decision log
 
-`decisions.jsonl`, one JSON object per decision:
+`decisions/log.jsonl`, one JSON object per decision, in the form `kit-decision/1` (`contracts/kit-decision-1/`, owned by chadlis/agentkit; it adds `schema_version` to the fields below):
 
 | Field | Value |
 |---|---|
@@ -78,13 +78,14 @@ Hypotrail's References (the labels it scores against) are read by Hypotrail only
 | `mark` | `HUMAN` or `PROXY` |
 | `rule` | `PROXY` only, required: the rule applied, by name and version |
 | `words` | `HUMAN` only, required: the person's own words, whole, read from a file the person wrote |
-| `source` | What the decision cites: a run, a stop, a pull request |
-| `by` | The process that wrote the line (`conductor`, `cli`) |
+| `source` | What the decision cites: an object of `run`, `stop` and `pull_request` (a pull request as `https://github.com/<owner>/<repo>/pull/<n>@<40-hex merge commit>`) |
+| `by` | The process that wrote the line (`conductor`, `cli`, `evaluator`) |
 
 - A `PROXY` line without a `rule`, or a `HUMAN` line without `words`, is refused.
 - The conductor's process refuses to write `HUMAN`, whatever it is given. An escalation parks the branch and waits; it is never answered by a rule.
 - Gate answers count only when `HUMAN`. A `PROXY` answer may be proposed and shown; it opens nothing.
 - `HUMAN` means "a person's words were transcribed"; it does not authenticate anyone. The authenticated act is a pull request merged from a human account. The log says which.
+- `mlkit cite ID` prints the line's citation (`kit-citation/1`), which a Hypotrail Decision may hold as its `source`. Its level is derived, never stored: `pr` for a `HUMAN` line that cites a pull request in that form, `relayed` for any other `HUMAN` line, `none` for a `PROXY` line.
 - These marks belong to the kit. They never become Decisions in a Hypotrail Study, and a Hypotrail Decision never becomes a kit mark: the two are reviewed apart.
 
 ## 5. The budget
@@ -102,7 +103,7 @@ The launcher's exit codes, after the ancestor kit:
 | Exit | Meaning |
 |---|---|
 | 0 | Done |
-| 2 | No reference run for this frame, or the reference does not conform |
+| 2 | Invalid input. A missing or non-conforming reference run is one case, told apart by its `code` |
 | 3 | A stop rule fired: a gain above the "too good" threshold, stagnation over N runs, the budget reached, or a candidate count that changed between check and fit |
 | 4 | A feature refused: not in the registry, or predictive alone beyond the leakage threshold without a written acknowledgement |
 | 5 | An open stop blocks new runs |
@@ -110,6 +111,8 @@ The launcher's exit codes, after the ancestor kit:
 | 7 | Gate: a blocking question has no `HUMAN` answer |
 | 8 | Budget: this run would compare more candidates than the budget has left |
 | 9 | Held-out data refused outside the evaluator job |
+
+Every command prints, with `--json`, one object `{"ok", "code", "exit", "message", "details"}`. An exit number means something only with its repository: a reader of several repositories reads the `code`.
 
 A stop is resumed only by a `HUMAN` decision that cites it. The null run (permuted target) must score at chance; if it does not, the pipeline learns from noise and the run stops.
 
@@ -123,5 +126,5 @@ A stop is resumed only by a `HUMAN` decision that cites it. The null run (permut
 
 ## Open questions
 
-1. **The export format.** Hypotrail has no Track or Workload for (entity, date) scores on Online Retail II yet. The kit's first ticket cannot produce a file Hypotrail imports end to end on the twin until one exists.
-2. **The twin's task.** The label, the horizon and the as-of dates of the twin are not written here: which task the public twin carries is the owner's to accept.
+1. **The export format.** Answered by D-172 on chadlis/hypotrail#75: `ml-scores/1` (section 2.2), a draft until M0 accepts it. The kit's first ticket produces it with the end-to-end test declared as a strict expected failure until Hypotrail's ranking Track imports and assesses (M1) and compares (M2).
+2. **The twin's task.** D-172 proposes a generic one: any repeat purchase within 90 days, at monthly as-of dates, with the last three dates immature. The builder ticket builds it as a proposal for `frame.yaml`. Which task the public twin carries is still the owner's to accept, before mlkit is made public.
