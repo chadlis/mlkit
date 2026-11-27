@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from mlkit import build, decisions, export, fetch, frame, gate, run
+from mlkit import build, decisions, export, fetch, frame, gate, markers, run
 from mlkit.errors import EXIT_GATE, EXIT_HELD_OUT, EXIT_INVALID, EXIT_OK, KitError
 
 
@@ -43,9 +43,13 @@ def _export(args) -> dict:
 
 def _decide(args) -> dict:
     source = {"run": args.run, "stop": args.stop, "pull_request": args.pull_request}
+    stale = markers.read(args.workdir)[1] if args.mark == "human" else []
+    for marker in stale:
+        print(f"stale conductor marker, ignored: {marker} names a process that is gone", file=sys.stderr)
     line = decisions.append(args.workdir, question=args.question, option=args.option, mark=args.mark.upper(), source=source,
                             by=decisions.process(), rule=args.rule, words_file=args.words_file)
-    return {"message": f"{line['id']} {line['mark']} by {line['by']}: {line['option']}", "id": line["id"], "line": line}
+    return {"message": f"{line['id']} {line['mark']} by {line['by']}: {line['option']}", "id": line["id"], "line": line,
+            **({"stale_markers": [str(marker) for marker in stale]} if stale else {})}
 
 
 def _cite(args) -> dict:

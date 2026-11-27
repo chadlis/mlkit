@@ -11,7 +11,7 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from mlkit import decisions, evaluator
+from mlkit import decisions, evaluator, markers
 from twin import cli
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,8 +25,9 @@ WORDS = "Example words written for this test, not a person's:\n  resume, the gai
 
 @pytest.fixture(autouse=True)
 def no_process_marker(monkeypatch):
-    monkeypatch.setenv(decisions.PROCESS_VARIABLE, "")  # recorded first, so a marker a test's code sets is removed after it
-    monkeypatch.delenv(decisions.PROCESS_VARIABLE)
+    for variable in (decisions.PROCESS_VARIABLE, markers.MARKER_VARIABLE):
+        monkeypatch.setenv(variable, "")  # recorded first, so a value a test's code sets is removed after it
+        monkeypatch.delenv(variable)
 
 
 @pytest.fixture
@@ -130,18 +131,74 @@ def test_the_conductor_s_and_the_evaluator_s_processes_cannot_write_human_and_th
     assert [line["by"] for line in log(kit)] == [process]
 
 
-def test_a_child_of_a_conductor_that_resets_the_marker_writes_human_which_is_the_documented_guard_limit_not_a_wall(kit):
-    """The marker guards against accidental HUMAN writes; it is not a wall (docs/design.md). A child of a conductor that drops
-    `MLKIT_PROCESS` from its own environment reads as `cli`, and `decide --mark human` goes through. A refusal here would need
-    something the child cannot reset, such as a marker file in the run directory."""
-    conductor = {**os.environ, decisions.PROCESS_VARIABLE: "conductor"}
+def decide_in_child(kit, workdir, *source, env=None, cwd=None):
+    """`mlkit decide --mark human` in a child process, as an agent's shell would run it; returns its exit, its printed object and its stderr."""
+    done = subprocess.run([sys.executable, "-m", "mlkit.cli", "decide", "--mark", "human", "--words-file", str(kit["words"]), *source,
+                           "--question", "q", "--option", "o", "--workdir", str(workdir), "--json"],
+                          env={**os.environ, **(env or {})}, cwd=cwd, capture_output=True, text=True)
+    return done.returncode, json.loads(done.stdout), done.stderr
+
+
+def conductor_marker(kit, text):
+    """A conductor marker file in the run directory, as the conductor writes it when its loop starts."""
+    marker = kit["root"] / "experiments" / "conductor" / "c-0001.json"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(text, encoding="utf-8")
+    return marker
+
+
+def test_while_a_conductor_marker_in_the_run_directory_names_a_live_process_decide_refuses_human_whatever_mlkit_process_says(kit):
+    conductor_marker(kit, json.dumps({"pid": os.getpid(), "start_time": "2026-11-27T00:00:00Z"}))
+    for env in ({}, {decisions.PROCESS_VARIABLE: "cli"}):
+        code, printed, _ = decide_in_child(kit, kit["root"], "--stop", "STOP-r-0002", env=env)
+        assert (code, printed["code"]) == (2, "CONDUCTOR_RUNNING"), printed
+    assert human(kit)[1]["code"] == "CONDUCTOR_RUNNING"
+    assert log(kit) == []
+    assert proxy(kit)[0] == 0
+    assert [line["mark"] for line in log(kit)] == ["PROXY"]
+
+
+def test_a_child_of_a_conductor_that_resets_mlkit_process_is_refused_human_while_the_conductor_holds_its_marker(kit, monkeypatch):
+    """The process marker alone lets this child through: it drops `MLKIT_PROCESS` and reads as `cli`. The marker file in the run
+    directory refuses it while the conductor's loop holds the file."""
+    monkeypatch.setenv(decisions.PROCESS_VARIABLE, "conductor")
     child = ("import os, sys, subprocess; os.environ.pop(sys.argv[1]); "
              "sys.exit(subprocess.run([sys.executable, '-m', 'mlkit.cli', *sys.argv[2:]]).returncode)")
-    done = subprocess.run([sys.executable, "-c", child, decisions.PROCESS_VARIABLE, "decide", "--mark", "human", "--words-file", str(kit["words"]),
-                           "--stop", "STOP-r-0002", "--question", "q", "--option", "o", "--workdir", str(kit["root"]), "--json"],
-                          env=conductor, capture_output=True, text=True)
-    assert done.returncode == 0, done.stdout
-    assert [(line["mark"], line["by"]) for line in log(kit)] == [("HUMAN", "cli")]
+    with markers.held(kit["root"], "c-0001"):
+        done = subprocess.run([sys.executable, "-c", child, decisions.PROCESS_VARIABLE, "decide", "--mark", "human", "--words-file",
+                               str(kit["words"]), "--stop", "STOP-r-0002", "--question", "q", "--option", "o", "--workdir", str(kit["root"]),
+                               "--json"], capture_output=True, text=True)
+    assert (done.returncode, json.loads(done.stdout)["code"]) == (2, "CONDUCTOR_RUNNING"), done.stdout
+    assert log(kit) == []
+
+
+def test_a_child_started_in_another_directory_finds_the_conductor_s_marker_by_the_absolute_path_in_mlkit_conductor_dir(kit, tmp_path, monkeypatch):
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    monkeypatch.chdir(kit["root"])
+    with markers.held(Path("."), "c-0001"):
+        code, printed, _ = decide_in_child(kit, Path("."), "--pull-request", PR, cwd=other)
+    assert (code, printed["code"]) == (2, "CONDUCTOR_RUNNING"), printed
+    assert not (other / "decisions").exists() and log(kit) == []
+
+
+def test_a_stale_conductor_marker_whose_process_is_gone_is_reported_and_ignored(kit):
+    finished = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True, check=True)
+    marker = conductor_marker(kit, json.dumps({"pid": int(finished.stdout), "start_time": "2026-11-27T00:00:00Z"}))
+    code, printed, stderr = decide_in_child(kit, kit["root"], "--stop", "STOP-r-0002")
+    assert code == 0, printed
+    assert f"stale conductor marker, ignored: {marker} names a process that is gone" in stderr
+    assert printed["details"]["stale_markers"] == [str(marker)]
+    assert [line["mark"] for line in log(kit)] == ["HUMAN"]
+
+
+@pytest.mark.parametrize("text", ["{", "[]", json.dumps({"start_time": "2026-11-27T00:00:00Z"}), json.dumps({"pid": "1"}),
+                                  json.dumps({"pid": 0}), json.dumps({"pid": True})])
+def test_a_conductor_marker_that_cannot_be_read_refuses_human_rather_than_being_ignored(kit, text):
+    conductor_marker(kit, text)
+    code, printed = human(kit)
+    assert (code, printed["code"]) == (2, "CONDUCTOR_MARKER_UNREADABLE"), printed
+    assert log(kit) == []
 
 
 def test_the_evaluator_entry_point_marks_its_process_so_neither_it_nor_a_child_can_write_human(kit, monkeypatch):

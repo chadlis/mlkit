@@ -3,7 +3,8 @@
 The writing process is named by `MLKIT_PROCESS`: unset or `cli` for the `mlkit` command, `conductor` or `evaluator` once
 `enter_process` has marked a process. The marker is inherited by every child process, and `enter_process` refuses to
 change it. It is a guard against accidental `HUMAN` writes, not a wall: a child process can reset the variable, and a shell
-that was never marked counts as `cli`. A line's level is derived from its mark and source when it is cited, never stored."""
+that was never marked counts as `cli`. While a conductor marker file names a live process (`mlkit.markers`), `HUMAN` is
+refused whatever the variable says. A line's level is derived from its mark and source when it is cited, never stored."""
 
 import datetime as dt
 import json
@@ -12,6 +13,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from mlkit import markers
 from mlkit.errors import EXIT_INVALID, KitError
 
 LOG = Path("decisions") / "log.jsonl"
@@ -96,7 +98,8 @@ def _words(words_file: Path | None) -> str:
 
 def append(workdir: Path, *, question: str, option: str, mark: str, source: dict, by: str,
            rule: str | None = None, words_file: Path | None = None) -> dict:
-    """Appends one line to the log and returns it. `HUMAN` is refused unless `by` is `cli` and `MLKIT_PROCESS` is unset or `cli`."""
+    """Appends one line to the log and returns it. `HUMAN` is refused unless `by` is `cli`, `MLKIT_PROCESS` is unset or `cli`,
+    and no conductor marker of `workdir` or of `MLKIT_CONDUCTOR_DIR` names a live process (`mlkit.markers`)."""
     if not question.strip() or not option.strip():
         raise _refused("DECISION_EMPTY", "a decision names its question and the option kept")
     if mark == "PROXY":
@@ -109,6 +112,10 @@ def append(workdir: Path, *, question: str, option: str, mark: str, source: dict
     elif mark == "HUMAN":
         if by != "cli" or process() != "cli":
             raise _refused("HUMAN_REFUSED", f"the {by if by != 'cli' else process()}'s process cannot write HUMAN", {"by": by, "process": process()})
+        running, _ = markers.read(workdir)
+        if running:
+            raise _refused("CONDUCTOR_RUNNING", f"a conductor's loop is running ({', '.join(map(str, running))}): HUMAN is refused while it runs",
+                           {"markers": [str(marker) for marker in running]})
         if rule is not None:
             raise _refused("HUMAN_WITH_RULE", "a HUMAN decision holds the person's words, not a rule")
     else:
