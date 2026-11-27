@@ -64,6 +64,30 @@ def test_a_run_under_another_frame_than_the_build_is_refused(twin):
     assert run_reference(twin)[1]["code"] == "FRAME_CHANGED"
 
 
+@pytest.mark.parametrize("missing", ["sha256", "size_bytes"])
+def test_incomplete_versioned_build_metadata_is_counted_as_a_refusal(twin, missing):
+    assert build(twin)[0] == 0
+    path = twin["build"] / "build.json"
+    metadata = json.loads(path.read_text(encoding="utf-8"))
+    del metadata["files"]["items.csv"][missing]
+    path.write_text(json.dumps(metadata), encoding="utf-8")
+    code, printed = run_reference(twin)
+    assert (code, printed["code"]) == (6, "BUILD_DIGEST_MISMATCH")
+    assert registry(twin)[0]["status"] == "refused"
+
+
+def test_an_existing_digest_only_build_can_still_be_launched(twin):
+    assert build(twin)[0] == 0
+    path = twin["build"] / "build.json"
+    metadata = json.loads(path.read_text(encoding="utf-8"))
+    del metadata["schema_version"]
+    for key in ("files", "kit_files"):
+        metadata[key] = {name: entry["sha256"] for name, entry in metadata[key].items()}
+    path.write_text(json.dumps(metadata), encoding="utf-8")
+    assert run_reference(twin)[0] == 0
+    assert registry(twin)[0]["dataset_sha256"] == sha256(twin["build"] / "items.csv")
+
+
 @pytest.mark.parametrize(("rows", "expected"), [
     # (as_of, item_id, score, label)
     ([("d", "a@d", 3.0, 1), ("d", "b@d", 2.0, 0), ("d", "c@d", 1.0, 1), ("d", "e@d", 0.0, 0)], 0.5),

@@ -19,6 +19,7 @@ SCHEMA_OF = {
     "scores.csv": "scores.schema.json",
     "items.csv": "ranking-items.schema.json",
     "references-dev.csv": "ranking-reference.schema.json",
+    "build.json": "ranking-build.schema.json",
 }
 
 
