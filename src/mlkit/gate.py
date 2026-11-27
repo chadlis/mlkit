@@ -1,6 +1,6 @@
 """The gate: `questions.yaml` lists the blocking questions of each phase and the commands the phase opens; `answers.yaml` points
-each answer at a line of the decision log. An answer counts only when its line is `HUMAN`, answers that question's text, and
-is not marked `example`."""
+each answer at a line of the decision log. An answer counts when its line is `HUMAN` or a well-formed `RELAYED` line,
+answers that question's text, and is outside the examples."""
 
 from pathlib import Path
 
@@ -22,6 +22,21 @@ def _yaml(path: Path, code: str) -> dict:
     return document
 
 
+def _refusal(answer: dict, line: dict | None, texts: dict) -> str | None:
+    if answer.get("example"):
+        return "example answer"
+    if line is None:
+        return "no such line in the decision log"
+    mark = line.get("mark")
+    if mark not in decisions.OWNER_MARKS:
+        return f"marked {mark}, an owner answer is required"
+    if mark == "RELAYED" and not decisions.valid_relayed_line(line):
+        return "invalid relayed decision"
+    if line["question"] != texts.get(answer.get("question")):
+        return "the line answers another question"
+    return None
+
+
 def state(questions_path: Path, answers_path: Path, workdir: Path) -> dict:
     """The current phase (the first with a blocking question left, None when none is), its blocking questions, the commands the
     phases before it open, and how each answer was read."""
@@ -32,11 +47,13 @@ def state(questions_path: Path, answers_path: Path, workdir: Path) -> dict:
     read, answered = [], set()
     for answer in given:
         line = log.get(answer.get("decision"))
-        why = ("example answer" if answer.get("example") else
-               "no such line in the decision log" if line is None else
-               f"marked {line['mark']}, not HUMAN" if line["mark"] != "HUMAN" else
-               "the line answers another question" if line["question"] != texts.get(answer.get("question")) else None)
-        read.append({"question": answer.get("question"), "decision": answer.get("decision"), "counted": why is None, **({"why": why} if why else {})})
+        why = _refusal(answer, line, texts)
+        report = {"question": answer.get("question"), "decision": answer.get("decision"), "counted": why is None}
+        if line is not None and line.get("mark") in (*decisions.OWNER_MARKS, "PROXY"):
+            report["mark"] = line["mark"]
+        if why:
+            report["why"] = why
+        read.append(report)
         if why is None:
             answered.add(answer["question"])
     opened = []
@@ -52,5 +69,5 @@ def require(workdir: Path, command: str) -> None:
     """Refuses `command` (exit 7) unless the gate of `workdir` (its `questions.yaml` and `answers.yaml`) has opened it."""
     found = state(workdir / "questions.yaml", workdir / "answers.yaml", workdir)
     if command not in found["open"]:
-        waiting = f"phase {found['phase']}: {', '.join(found['blocking'])} without a HUMAN answer" if found["phase"] else "no phase opens it"
+        waiting = f"phase {found['phase']}: {', '.join(found['blocking'])} without an owner answer" if found["phase"] else "no phase opens it"
         raise KitError("GATE_BLOCKED", EXIT_GATE, f"{command} waits for the gate ({waiting})", {"command": command, **found})

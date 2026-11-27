@@ -20,7 +20,11 @@ def fire(workdir: Path, run_id: str, rule: str, code: str, message: str) -> str:
     return stop_id
 
 
-def open_stops(workdir: Path) -> list[str]:
+def open_records(workdir: Path) -> list[dict]:
     resumed = {line["source"].get("stop") for line in decisions.lines(workdir) if line["mark"] == "HUMAN"}
-    fired = sorted(json.loads(path.read_text(encoding="utf-8"))["id"] for path in (workdir / STOPS).glob("STOP-*.json"))
-    return [stop_id for stop_id in fired if stop_id not in resumed]
+    fired = [json.loads(path.read_text(encoding="utf-8")) for path in (workdir / STOPS).glob("STOP-*.json")]
+    return sorted((stop for stop in fired if stop["id"] not in resumed), key=lambda stop: stop["id"])
+
+
+def open_stops(workdir: Path) -> list[str]:
+    return [stop["id"] for stop in open_records(workdir)]
