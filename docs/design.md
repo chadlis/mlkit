@@ -11,6 +11,8 @@ The population has two declared limits. [Owner decision D-216](https://github.co
 - There is no recency window. A customer with any purchase strictly before an as-of date remains eligible, including after a long period without a purchase.
 - The build drops rows without a customer id, about 23% of the source rows. The resulting population cannot represent those purchases.
 
+The builder uses `pandas.merge_asof(direction="backward", allow_exact_matches=False)` per customer to find the last purchase before each prediction time. Recency, distinct invoice count and total amount use the purchase history through that match. Tests rebuild the features from a truncated source and check them against an independent SQLite query over synthetic data.
+
 ## 1. The bricks
 
 | Brick | Does | Never does |

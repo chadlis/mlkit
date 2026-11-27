@@ -9,6 +9,7 @@ description = "A reference kit that builds a tabular scoring model under a count
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "pandas==3.1.1",
     "pyyaml==6.0.3",
 ]
 
