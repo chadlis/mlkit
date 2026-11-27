@@ -3,7 +3,9 @@
 import csv
 import io
 import json
+from pathlib import Path
 
+import jsonschema
 import pytest
 
 from mlkit import evaluator
@@ -74,10 +76,15 @@ def test_the_dev_references_hold_one_row_per_mature_dev_item(twin):
 def test_build_json_digests_equal_the_files_it_names(twin):
     assert build(twin)[0] == 0
     build_json = json.loads((twin["build"] / "build.json").read_text(encoding="utf-8"))
+    schema_path = Path(__file__).resolve().parents[1] / "contracts/ml-scores-1/ranking-build.schema.json"
+    jsonschema.Draft202012Validator(json.loads(schema_path.read_text(encoding="utf-8"))).validate(build_json)
     # `files` are the ranking files Hypotrail reads; `kit_files` the ones only the kit reads.
     assert set(build_json["files"]) == {"items.csv", "references-dev.csv"} and set(build_json["kit_files"]) == {"features.csv"}
     files = {**build_json["files"], **build_json["kit_files"]}
-    assert all(sha256(twin["build"] / name) == digest for name, digest in files.items())
+    assert files == {
+        name: {"sha256": sha256(twin["build"] / name), "size_bytes": (twin["build"] / name).stat().st_size}
+        for name in files
+    }
 
 
 def test_two_builds_are_byte_identical(twin):
@@ -111,7 +118,10 @@ def test_the_evaluator_entry_point_writes_the_held_out_references(twin):
                            "--frame", str(twin["frame"]), "--out", str(job)]) == 0
     labels = {row["item_id"]: row["label"] for row in table(job / "references-held_out.csv")}
     assert labels["10007@2011-04-01"] == "1" and len(labels) == 7
-    assert json.loads((job / "build.json").read_text(encoding="utf-8"))["files"]["references-held_out.csv"] == sha256(job / "references-held_out.csv")
+    reference_file = job / "references-held_out.csv"
+    assert json.loads((job / "build.json").read_text(encoding="utf-8"))["files"][reference_file.name] == {
+        "sha256": sha256(reference_file), "size_bytes": reference_file.stat().st_size,
+    }
 
 
 def test_a_label_cutoff_that_is_not_the_day_after_the_last_observed_day_is_refused(twin):

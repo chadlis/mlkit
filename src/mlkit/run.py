@@ -76,6 +76,11 @@ def kit_commit() -> str:
     return done.stdout.strip() if done.returncode == 0 else "unknown"
 
 
+def _build_digest(entry) -> str:
+    """A versioned file entry or the digest recorded by an earlier build."""
+    return entry["sha256"] if isinstance(entry, dict) else entry
+
+
 def _checked_build(build_dir: Path, frame: frames.Frame) -> dict:
     if (build_dir / HELD_OUT).exists():
         raise KitError("HELD_OUT_REFUSED", EXIT_HELD_OUT, f"{build_dir} holds {HELD_OUT}: the launcher refuses a build made for the evaluator job",
@@ -87,9 +92,9 @@ def _checked_build(build_dir: Path, frame: frames.Frame) -> dict:
     if HELD_OUT in report["files"]:
         raise KitError("HELD_OUT_REFUSED", EXIT_HELD_OUT, f"{build_dir}/build.json names {HELD_OUT}: the launcher refuses a build made for the evaluator job",
                        {"build": str(build_dir)})
-    for name, digest in {**report["files"], **report["kit_files"]}.items():
+    for name, entry in {**report["files"], **report["kit_files"]}.items():
         path = build_dir / name
-        if not path.exists() or _sha256(path) != digest:
+        if not path.is_file() or (isinstance(entry, dict) and path.stat().st_size != entry["size_bytes"]) or _sha256(path) != _build_digest(entry):
             raise KitError("BUILD_DIGEST_MISMATCH", EXIT_DATA, f"{name} is not the file the build wrote", {"file": str(path)})
     if report["frame_digest"] != frame.digest:
         raise KitError("FRAME_CHANGED", EXIT_INVALID, "the frame is not the one the build was made with: build again",
@@ -297,7 +302,7 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
     for params in candidates:
         scores = [-row["recency_days"] for row in rows] if params is None else _pipeline_scores(module, params, rows, labels, frame.horizon)
         tried.append((params, scores, _metric(frame, rows, labels, scores)))
-    shared = {"kit_commit": kit_commit(), "dataset_sha256": report["files"]["items.csv"]}
+    shared = {"kit_commit": kit_commit(), "dataset_sha256": _build_digest(report["files"]["items.csv"])}
     if null:
         return _null_line(workdir, frame, {**base, **shared}, rows, labels, tried)
     kept = max(range(len(tried)), key=lambda index: (tried[index][2]["value"] is not None, tried[index][2]["value"] or 0, -index))
