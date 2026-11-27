@@ -95,19 +95,47 @@ def read_twin(path: Path) -> tuple[dict[str, Purchases], dict, dt.date]:
     return purchases, counts, last_day
 
 
+def _prior_purchase_counts(purchases: dict[str, Purchases], as_of_dates: tuple[dt.date, ...]) -> dict[tuple[dt.date, str], int]:
+    """Match each prediction to the end of its customer's strictly earlier purchase history."""
+    import pandas as pd
+
+    customers = sorted(purchases)
+    history = pd.DataFrame(
+        ((at, customer, count) for customer in customers for count, at in enumerate(purchases[customer].times, start=1)),
+        columns=["purchased_at", "customer", "purchase_count"],
+    )
+    if history.empty or not as_of_dates:
+        return {}
+
+    # A stable sort preserves the purchase positions when times within a customer tie.
+    history = history.sort_values("purchased_at", kind="stable")
+    cutoffs = [dt.datetime.combine(as_of, dt.time()) for as_of in sorted(as_of_dates)]
+    predictions = pd.DataFrame(
+        ((cutoff, customer) for cutoff in cutoffs for customer in customers),
+        columns=["cutoff", "customer"],
+    )
+    matched = pd.merge_asof(
+        predictions, history, left_on="cutoff", right_on="purchased_at", by="customer",
+        direction="backward", allow_exact_matches=False,
+    ).dropna(subset=["purchase_count"])
+    return {(row.cutoff.date(), row.customer): int(row.purchase_count) for row in matched.itertuples(index=False)}
+
+
 def panel(purchases: dict[str, Purchases], frame: Frame, held_out: bool) -> tuple[list, list, dict[str, list]]:
     """Items, features, and the References per Partition; held-out References only with `held_out`."""
     items, features, references = [], [], {"dev": [], "held_out": []}
+    before_counts = _prior_purchase_counts(purchases, frame.as_of)
+    customers = sorted(purchases)
     for as_of in frame.as_of:
         start = dt.datetime.combine(as_of, dt.time())
         end = start + frame.horizon
         partition, mature = frame.partition(as_of), frame.mature(as_of)
         labelled = partition == "dev" or (partition == "held_out" and held_out)
-        for customer in sorted(purchases):
-            bought = purchases[customer]
-            before = bisect.bisect_left(bought.times, start)
+        for customer in customers:
+            before = before_counts.get((as_of, customer), 0)
             if before == 0:
                 continue
+            bought = purchases[customer]
             item_id = f"{customer}@{as_of.isoformat()}"
             items.append([item_id, customer, as_of.isoformat(), partition, "true" if mature else "false"])
             features.append([item_id, (as_of - bought.times[before - 1].date()).days, len(set(bought.invoices[:before])),

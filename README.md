@@ -19,7 +19,7 @@ Planned modules are marked "later".
 - `src/mlkit/`: the package.
   - `cli.py`: the `mlkit` command: `fetch`, `build`, `run --reference | --pipeline PATH [--null]`, `export`.
   - `fetch.py`, `xlsx.py`: the download of the twin against `data.lock.json`, and a standard-library reader of its `.xlsx`.
-  - `build.py`: builds the entity × date panel of the twin from the downloaded file, by declared cleaning rules.
+  - `build.py`: cleans the twin and builds the entity × date panel with a strict point-in-time join.
   - `frame.py`: the frozen frame (`frame.yaml`: entity, dates, horizon, label, windows, metric, budget, stop thresholds) and its digest.
   - `gate.py`: reads the phases of `questions.yaml` and the answers of `answers.yaml`, each a pointer to a line of the decision log; a `HUMAN` or valid `RELAYED` line counts. It guards `run` and `export` (and, later, `evaluate`).
   - `run.py`: the launcher, the only way to fit and score: the reference rule or a pipeline, each with a null run under a permuted target; it checks the exploration budget before fitting and refuses a build that holds held-out References.
