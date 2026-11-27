@@ -1,4 +1,4 @@
-"""The end-to-end tests expect one failure only: Hypotrail refusing the `online_retail_ii` Workload as unknown. Any other `hypotrail` failure is a real failure. Offline; no Hypotrail is run."""
+"""Every native CLI failure fails the ranking proof. Offline; no Hypotrail is run."""
 
 import sys
 from pathlib import Path
@@ -23,8 +23,8 @@ def unknown(workload):
     return {"ok": False, "error": {"code": "UNKNOWN_WORKLOAD", "details": {"workload": workload, "known": ["bike_day", "chinook"]}}}
 
 
-def test_only_unknown_workload_for_online_retail_ii_is_the_expected_failure(monkeypatch):
-    assert raised_by(monkeypatch, 2, unknown("online_retail_ii")) is e2e_support.HypotrailNotReady
+def test_an_unknown_ranking_workload_is_a_real_failure(monkeypatch):
+    assert raised_by(monkeypatch, 2, unknown("online_retail_ii")) is AssertionError
 
 
 @pytest.mark.parametrize(("code", "printed"), [

@@ -5,18 +5,9 @@ The `online_retail_ii` Workload and its public development build are staged in p
 
 import json
 
-import pytest
-
-from e2e_support import WORKLOAD, HypotrailNotReady, found, hypotrail, proxy_decision_is_cited_by_hypotrail, stage_dev_workload, table
+from e2e_support import WORKLOAD, found, hypotrail, proxy_decision_is_cited_by_hypotrail, stage_dev_workload, table
 
 SCORER = "ranking_recall_at_top_v1"
-
-pytestmark = pytest.mark.xfail(
-    strict=True,
-    raises=HypotrailNotReady,
-    reason="Hypotrail's ranking Track does not import and assess (M1) nor compare (M2) yet",
-)
-
 
 def imported_and_assessed(export, study, examples, request_id, references_id):
     population = json.loads((export / "population.json").read_text(encoding="utf-8"))["item_ids"]

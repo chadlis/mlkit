@@ -4,16 +4,7 @@ import csv
 import io
 import json
 
-import pytest
-
-from e2e_support import WORKLOAD, HypotrailNotReady, hypotrail, hypotrail_raw, references_problems, stage_dev_workload, table
-
-pytestmark = pytest.mark.xfail(
-    strict=True,
-    raises=HypotrailNotReady,
-    reason="Hypotrail's ranking Track does not import and assess (M1) nor compare (M2) yet",
-)
-
+from e2e_support import WORKLOAD, hypotrail, hypotrail_raw, references_problems, stage_dev_workload, table
 
 def references_of(study, spec) -> list[str]:
     [entry] = [artifact for artifact in spec["artifacts"] if artifact["ref"]["role"] == "references"]

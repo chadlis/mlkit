@@ -16,10 +16,6 @@ EXAMPLES = Path(os.environ.get("HYPOTRAIL_CHECKOUT", ROOT / "hypotrail")).resolv
 WORKLOAD = "online_retail_ii"
 
 
-class HypotrailNotReady(Exception):
-    """Hypotrail refuses `online_retail_ii` as an unknown Workload: the one expected failure until its ranking Track imports, assesses and compares."""
-
-
 def kit_raw(*args, cwd: Path, env: dict | None = None) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, "-m", "mlkit.cli", *map(str, args)], cwd=cwd, capture_output=True, text=True,
                           env={**os.environ, **(env or {})})
@@ -49,8 +45,6 @@ def hypotrail(*args) -> dict:
         if not isinstance(error_code, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]*", error_code):
             error_code = "UNSTRUCTURED_OUTPUT"
         said = f"hypotrail {args[0]} exited {code}: {error_code}"
-        if error_code == "UNKNOWN_WORKLOAD" and (error.get("details") or {}).get("workload") == WORKLOAD:
-            raise HypotrailNotReady(said)
         raise AssertionError(said)
     return printed
 
