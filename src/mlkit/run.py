@@ -21,7 +21,7 @@ from pathlib import Path
 
 from mlkit import frame as frames
 from mlkit import features, gate, stops
-from mlkit.build import TRAINING_FILE
+from mlkit.build import TRAINING_FILE, read_training_artifact
 from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_FEATURE, EXIT_HELD_OUT, EXIT_INVALID, EXIT_OPEN_STOP, EXIT_STOP, KitError
 
 PREDS_COLUMNS = ["entity_id", "as_of", "window", "mature", "label", "score"]
@@ -82,7 +82,7 @@ def _build_digest(entry) -> str | None:
     return entry.get("sha256") if isinstance(entry, dict) else entry
 
 
-def _checked_build(build_dir: Path, frame: frames.Frame) -> dict:
+def _checked_build(build_dir: Path, frame: frames.Frame) -> tuple[dict, bytes | None]:
     if (build_dir / HELD_OUT).exists():
         raise KitError("HELD_OUT_REFUSED", EXIT_HELD_OUT, f"{build_dir} holds {HELD_OUT}: the launcher refuses a build made for the evaluator job",
                        {"build": str(build_dir)})
@@ -93,21 +93,27 @@ def _checked_build(build_dir: Path, frame: frames.Frame) -> dict:
     if HELD_OUT in report["files"] or HELD_OUT in report["kit_files"]:
         raise KitError("HELD_OUT_REFUSED", EXIT_HELD_OUT, f"{build_dir}/build.json names {HELD_OUT}: the launcher refuses a build made for the evaluator job",
                        {"build": str(build_dir)})
+    training = None
     for name, entry in {**report["files"], **report["kit_files"]}.items():
         path = build_dir / name
         size = entry.get("size_bytes") if isinstance(entry, dict) else None
-        if (
-            not path.is_file()
-            or (isinstance(entry, dict) and (type(size) is not int or path.stat().st_size != size))
-            or _sha256(path) != _build_digest(entry)
-        ):
+        if name == TRAINING_FILE:
+            training = read_training_artifact(path)
+            matches = (training is not None
+                       and (not isinstance(entry, dict) or (type(size) is int and len(training) == size))
+                       and hashlib.sha256(training).hexdigest() == _build_digest(entry))
+        else:
+            matches = (path.is_file()
+                       and (not isinstance(entry, dict) or (type(size) is int and path.stat().st_size == size))
+                       and _sha256(path) == _build_digest(entry))
+        if not matches:
             raise KitError("BUILD_DIGEST_MISMATCH", EXIT_DATA, f"{name} is not the file the build wrote", {"file": str(path)})
     if report["frame_digest"] != frame.digest:
         raise KitError("FRAME_CHANGED", EXIT_INVALID, "the frame is not the one the build was made with: build again",
                        {"build_frame_digest": report["frame_digest"], "frame_digest": frame.digest})
     if frame.training_only and TRAINING_FILE not in report["kit_files"]:
         raise KitError("TRAINING_BUILD_MISSING", EXIT_DATA, "the framed training-only data is missing from the build report")
-    return report
+    return report, training
 
 
 def _preds_bytes(rows: list[list]) -> bytes:
@@ -211,12 +217,14 @@ def _panel(build_dir: Path, names: tuple[str, ...], dev: tuple[dt.date, ...]) ->
     return rows, [labels[row["item_id"]] for row in rows]
 
 
-def _training_only(build_dir: Path, names: tuple[str, ...], dates: tuple[dt.date, ...]) -> tuple[list[dict], list[int]]:
+def _training_only(content: bytes | None, names: tuple[str, ...], dates: tuple[dt.date, ...]) -> tuple[list[dict], list[int]]:
     if not dates:
         return [], []
+    if content is None:
+        raise KitError("TRAINING_BUILD_MISSING", EXIT_DATA, "the framed training-only data is missing")
     allowed = {day.isoformat() for day in dates}
     rows, labels = [], []
-    with (build_dir / TRAINING_FILE).open(encoding="utf-8", newline="") as stream:
+    with io.StringIO(content.decode("utf-8"), newline="") as stream:
         reader = csv.DictReader(stream)
         _check_columns(reader.fieldnames, names)
         for item in reader:
@@ -349,7 +357,7 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
         if blocking:
             raise KitError("STOP_OPEN", EXIT_OPEN_STOP, f"{', '.join(blocking)} open: a stop is resumed only by a HUMAN decision that cites it",
                            {"open_stops": blocking})
-        report = _checked_build(build_dir, frame)
+        report, training_bytes = _checked_build(build_dir, frame)
         candidates = [None]
         names = ("recency_days",)
         if pipeline:
@@ -364,10 +372,14 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
         features.require_registered(workdir, names)
         ratio = features.threshold(frame)
         dev, dev_labels = _panel(build_dir, names, frame.dev)
-        training_only, training_labels = _training_only(build_dir, names, frame.training_only)
+        training_only, training_labels = _training_only(training_bytes, names, frame.training_only)
         pool, pool_labels = dev + training_only, dev_labels + training_labels
         examples = _training_examples(pool, pool_labels)
         excluded = _untrainable_dates(frame, examples)
+        initial_untrainable = [day.isoformat() for day in frame.dev[:3] if day.isoformat() in excluded]
+        if initial_untrainable:
+            raise KitError("INITIAL_TRAINING_UNAVAILABLE", EXIT_INVALID, "the first three dev dates require both training labels",
+                           {"untrainable_initial_dates": initial_untrainable})
         kept_indices = [index for index, item in enumerate(dev) if item["as_of"] not in excluded]
         rows, labels = [dev[index] for index in kept_indices], [dev_labels[index] for index in kept_indices]
         if frame.exclude_untrainable_dates:

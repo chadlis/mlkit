@@ -12,7 +12,7 @@ Under construction. The builder, the frame, the reference run and the exporter r
 
 The launcher checks the reference rule and candidate pipelines against `features.yaml` and screens their features on mature dev Items before fitting or scoring. The committed frame sets `leakage.ratio_to_ceiling` to 0.95, so the refusal threshold is 95% of the mean per-date recall ceiling. The recorded owner answer opens the development gate alongside the four framing answers. A launch that uses a frame without the ratio exits 4 with `LEAKAGE_THRESHOLD_MISSING` after the gate opens. See the feature screen in `docs/design.md`.
 
-The three training-only dates in early 2010 give the first development dates a mature training fold. The launcher uses one policy for all methods and reports how many development dates it excluded because their training fold lacked either label.
+The three training-only dates in early 2010 give the first development dates a mature training fold. The launcher requires both labels in each of the first three development folds and reports how many later dates it excluded under the shared policy.
 
 ## Layout
 

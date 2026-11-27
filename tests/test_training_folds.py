@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from mlkit import frame
+from mlkit import frame, run as launcher
 from mlkit.errors import KitError
 from twin import FRAME, Line, T, build, export, make_twin, run, sha256
 
@@ -19,7 +19,7 @@ training:
 """
 
 
-def training_twin(root, *, negative_history=False):
+def training_twin(root, *, negative_history=False, wider=False):
     lines = [
         Line("500001", "10001", T("2010-09-25 10:00"), quantity=2, price=3.0),
         Line("500002", "10001", T("2010-10-15 10:00")),
@@ -31,7 +31,18 @@ def training_twin(root, *, negative_history=False):
     ]
     if negative_history:
         lines.append(Line("500008", "10004", T("2010-09-20 10:00")))
-    return make_twin(root, [("Purchases", lines)], FRAME + TRAINING)
+    frame_text, training = FRAME, TRAINING
+    if wider:
+        frame_text = (FRAME.replace("2011-05-16", "2011-06-16")
+                      .replace("last: 2011-02-01", "last: 2011-04-01")
+                      .replace("2011-04-01, last: 2011-04-01", "2011-05-01, last: 2011-05-01"))
+        training = TRAINING.replace("report_date: 2011-02-01", "report_date: 2011-04-01")
+        lines = [line for line in lines if line.invoice != "500006"] + [
+            Line("500009", "10003", T("2011-01-15 10:00")),
+            Line("500010", "10004", T("2011-01-12 10:00")),
+            Line("500011", None, T("2011-06-15 18:00")),
+        ]
+    return make_twin(root, [("Purchases", lines)], frame_text + training)
 
 
 def table(path):
@@ -84,9 +95,19 @@ def test_early_training_uses_the_same_strict_features_and_labels_but_stays_out_o
     }
 
 
-def test_one_class_exclusion_is_shared_by_reference_pipeline_and_exports(tmp_path):
-    twin = training_twin(tmp_path)
+def test_a_later_one_class_exclusion_is_shared_by_reference_pipeline_and_exports(tmp_path, monkeypatch):
+    twin = training_twin(tmp_path, negative_history=True, wider=True)
     assert build(twin)[0] == 0
+    select = launcher._training_fold
+
+    def one_class_later(examples, at, horizon):
+        fold = select(examples, at, horizon)
+        if at == dt.date(2011, 4, 1):
+            # An accumulating fold naturally keeps both classes. Inject a later one-class fold to exercise its shared fallback.
+            return ((row, label) for row, label in fold if label == 1)
+        return fold
+
+    monkeypatch.setattr(launcher, "_training_fold", one_class_later)
     pipeline = tmp_path / "pipeline.py"
     pipeline.write_text(
         """\
@@ -94,25 +115,35 @@ FEATURES = ["recency_days"]
 
 def fit(train, params):
     assert {row["label"] for row in train} == {0, 1}
-    assert {row["as_of"] for row in train} == {"2010-10-01", "2010-11-01", "2011-01-01"}
-    return None
+    return max(row["as_of"] for row in train)
 
 def score(model, rows):
-    assert {row["as_of"] for row in rows} == {"2011-02-01"}
+    dates = {row["as_of"] for row in rows}
+    assert len(dates) == 1 and model < min(dates)
     assert all("label" not in row for row in rows)
     return [row["recency_days"] for row in rows]
 """, encoding="utf-8",
     )
+    expected = {"2011-01-01", "2011-02-01", "2011-03-01"}
     for method in (("--reference",), ("--pipeline", pipeline)):
         code, document = run(twin, *method)
         assert code == 0, document
         details = document["details"]
         assert details["excluded_untrainable_dates"] == 1
-        assert set(details["metric"]["per_date"]) == {"2011-02-01"}
+        assert set(details["metric"]["per_date"]) == expected
         assert export(twin, details["run_id"])[0] == 0
-        assert {row["item_id"].split("@")[1] for row in table(twin["export"] / "scores.csv")} == {"2011-02-01"}
+        assert {row["item_id"].split("@")[1] for row in table(twin["export"] / "scores.csv")} == expected
     lines = (tmp_path / "experiments" / "registry.jsonl").read_text(encoding="utf-8").splitlines()
     assert [json.loads(line)["excluded_untrainable_dates"] for line in lines] == [1, 1]
+
+
+def test_initial_scoring_refuses_when_the_required_fold_has_only_one_class(tmp_path):
+    twin = training_twin(tmp_path)
+    assert build(twin)[0] == 0
+    code, document = run(twin, "--reference")
+    assert (code, document["code"]) == (2, "INITIAL_TRAINING_UNAVAILABLE")
+    assert document["details"]["untrainable_initial_dates"] == ["2011-01-01"]
+    assert not (tmp_path / "preds").exists()
 
 
 def test_a_changed_training_file_is_refused_before_any_fit(tmp_path):
@@ -122,3 +153,39 @@ def test_a_changed_training_file_is_refused_before_any_fit(tmp_path):
     path.write_text("changed\n", encoding="utf-8")
     code, document = run(twin, "--reference")
     assert (code, document["code"]) == (6, "BUILD_DIGEST_MISMATCH")
+
+
+@pytest.mark.parametrize("kind", ["symlink", "directory"])
+def test_the_launcher_refuses_a_training_alias_before_any_hash_or_read(tmp_path, monkeypatch, kind):
+    twin = training_twin(tmp_path, negative_history=True)
+    assert build(twin)[0] == 0
+    artifact = twin["build"] / "training.csv"
+    protected_fixture = tmp_path / "protected-synthetic.csv"
+    protected_fixture.write_bytes(artifact.read_bytes())
+    artifact.unlink()
+    if kind == "symlink":
+        artifact.symlink_to(protected_fixture)
+    else:
+        artifact.mkdir()
+
+    digest = launcher._sha256
+
+    def watched(path):
+        assert path != artifact, "training aliases must be refused before a digest reads them"
+        return digest(path)
+
+    monkeypatch.setattr(launcher, "_sha256", watched)
+    code, document = run(twin, "--reference")
+    assert (code, document["code"]) == (6, "TRAINING_ARTIFACT_INVALID")
+
+
+def test_build_refuses_training_symlinks_without_changing_the_target(tmp_path):
+    twin = training_twin(tmp_path)
+    out = twin["build"]
+    out.mkdir()
+    protected_fixture = tmp_path / "protected-synthetic.csv"
+    protected_fixture.write_text("synthetic sentinel\n", encoding="utf-8")
+    (out / "training.csv").symlink_to(protected_fixture)
+    code, document = build(twin)
+    assert protected_fixture.read_text(encoding="utf-8") == "synthetic sentinel\n"
+    assert (code, document["code"]) == (6, "TRAINING_ARTIFACT_INVALID")
