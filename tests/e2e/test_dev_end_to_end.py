@@ -36,7 +36,8 @@ def imported_and_assessed(export, study, request_id, references_id):
 def test_two_runs_exports_are_assessed_by_hypotrail_with_the_kit_s_metric_compared_once_and_decided_by_a_cited_kit_proxy(produced, tmp_path):
     build_json = json.loads((produced["build"] / "build.json").read_text(encoding="utf-8"))
     verified = hypotrail("data", "verify", "--workload", WORKLOAD, "--examples-dir", EXAMPLES)
-    assert set(build_json["files"].values()) <= set(found(verified, "sha256"))
+    metadata = {(source["sha256"], source["size_bytes"]) for source in verified["datasets"]}
+    assert {(entry["sha256"], entry["size_bytes"]) for entry in build_json["files"].values()} <= metadata
 
     study = tmp_path / "study"
     init = hypotrail("init", "--workload", WORKLOAD, "--study", study, "--examples-dir", EXAMPLES)

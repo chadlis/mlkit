@@ -4,8 +4,8 @@
       "name": "ml-scores/1",
       "version": 1,
       "owner": "chadlis/hypotrail",
-      "owner_commit": "b53e4aff6b8f701df154d032005a19356047fbe5",
-      "sha256": "4c55e051f957ccaeb7759958a8c6446f3638c9b3b54548de4c3dc55f57c0f0ec"
+      "owner_commit": "a19d410f19f947977f822bd979897d1c5a2ae6cf",
+      "sha256": "8fa06c0ab4f6656e18f78cd539c91d6abc46b98119ae98cd66288878ac210b77"
     },
     {
       "name": "kit-decision/1",
