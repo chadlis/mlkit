@@ -16,6 +16,9 @@ phases:
       - id: data-cleaning
         text: "Are the cleaning rules of the build (drop-sheet-overlap, drop-no-customer and purchase-is-non-cancelled-positive-quantity, in src/mlkit/build.py) kept?"
         blocking: true
+      - id: training-fold-report
+        text: "Which dated training fold may the Data station report describe?"
+        blocking: false
   - phase: target
     opens: [run, export]
     questions:
@@ -24,6 +27,9 @@ phases:
         blocking: true
       - id: leakage-ratio
         text: "Is the pre-fit leakage screen set to refuse a single feature whose mean dev recall reaches 0.95 of the mean per-date ceiling min(1, k/P)?"
+        blocking: true
+      - id: training-only-dates
+        text: "Which training-only dates and shared exclusion rule apply when an evaluation date cannot be trained?"
         blocking: true
   - phase: modelling
     questions:

@@ -1,4 +1,4 @@
-# The twin's task: a proposal (chadlis/mlkit#2, D-172 on chadlis/hypotrail#75), not yet accepted by the owner.
+# The twin's development framing has recorded owner answers. The modelling and evaluation questions remain open.
 # Any change gives a new frame digest, which keys every run.
 status: proposal
 entity: customer_id
@@ -10,6 +10,11 @@ label_cutoff: 2011-12-10
 windows:
   dev: {first: 2010-06-01, last: 2011-03-01}
   held_out: {first: 2011-06-01, last: 2011-09-01}
+# Owner decisions D-230 and D-231, https://github.com/chadlis/hypotrail/issues/75#issuecomment-7225276774.
+training:
+  only_dates: [2010-01-01, 2010-02-01, 2010-03-01]
+  report_date: 2011-03-01
+  exclude_untrainable_dates: true
 # Recall among the top 10 % of scores per date, averaged over dates; the ranking Track fixes it in M0.
 metric: {name: recall_at_top_fraction, fraction: 0.1, per: as_of, aggregate: mean}
 # Owner decision D-217, https://github.com/chadlis/hypotrail/issues/75#issuecomment-7223332432.

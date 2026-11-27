@@ -11,3 +11,7 @@ answers:
   decision: K-0009
 - question: leakage-ratio
   decision: K-0010
+- question: training-fold-report
+  decision: K-0011
+- question: training-only-dates
+  decision: K-0012

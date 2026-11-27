@@ -10,9 +10,12 @@ import csv
 import datetime as dt
 import hashlib
 import json
+import os
+import stat
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from mlkit import fetch, xlsx
 from mlkit.errors import EXIT_DATA, KitError
@@ -32,6 +35,8 @@ RULES = [
 ITEM_COLUMNS = ["item_id", "entity_id", "as_of", "partition", "mature"]
 FEATURE_COLUMNS = ["item_id", "recency_days", "frequency", "monetary"]
 REFERENCE_COLUMNS = ["item_id", "label"]
+TRAINING_FILE = "training.csv"
+TRAINING_COLUMNS = [*ITEM_COLUMNS[:3], *FEATURE_COLUMNS[1:], "label"]
 
 
 @dataclass
@@ -43,6 +48,42 @@ class Purchases:
 
 def _contract(message: str, details: dict | None = None) -> KitError:
     return KitError("DATA_CONTRACT", EXIT_DATA, message, details)
+
+
+def _invalid_training_artifact(path: Path) -> KitError:
+    return KitError("TRAINING_ARTIFACT_INVALID", EXIT_DATA, "the training build artifact must be a regular file with one filesystem link",
+                    {"file": str(path)})
+
+
+def _plain_training_file(entry: os.stat_result) -> bool:
+    return stat.S_ISREG(entry.st_mode) and entry.st_nlink == 1
+
+
+def _training_file_status(path: Path) -> os.stat_result | None:
+    try:
+        entry = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not _plain_training_file(entry):
+        raise _invalid_training_artifact(path)
+    return entry
+
+
+def read_training_artifact(path: Path) -> bytes | None:
+    """Read a regular, independently verified training file once without following filesystem aliases."""
+    entry = _training_file_status(path)
+    if entry is None:
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError:
+        raise _invalid_training_artifact(path) from None
+    with os.fdopen(descriptor, "rb") as handle:
+        actual = os.fstat(handle.fileno())
+        if not _plain_training_file(actual) or not os.path.samestat(entry, actual):
+            raise _invalid_training_artifact(path)
+        return handle.read()
 
 
 def _time(serial: str) -> dt.datetime:
@@ -155,8 +196,25 @@ def _write_csv(path: Path, header: list[str], rows: list) -> dict:
     return {"sha256": hashlib.sha256(content).hexdigest(), "size_bytes": len(content)}
 
 
+def _write_training(out: Path, purchases: dict[str, Purchases], frame: Frame) -> dict:
+    """Apply the same panel construction to the training-only dates and keep the result in a kit-only file."""
+    training_frame = replace(frame, as_of=frame.training_only, dev=frame.training_only)
+    items, features, references = panel(purchases, training_frame, held_out=False)
+    rows = [
+        [*item[:3], *feature[1:], label]
+        for item, feature, (_, label) in zip(items, features, references["dev"], strict=True)
+    ]
+    with TemporaryDirectory(dir=out) as directory:
+        staged = Path(directory) / TRAINING_FILE
+        entry = _write_csv(staged, TRAINING_COLUMNS, rows)
+        staged.replace(out / TRAINING_FILE)
+    return entry
+
+
 def build(lock_path: Path, data_dir: Path, frame: Frame, out: Path, held_out: bool = False) -> dict:
     """Writes `items.csv`, `features.csv`, `references-dev.csv` (and `references-held_out.csv` with `held_out`) and `build.json`."""
+    if frame.training_only:
+        _training_file_status(out / TRAINING_FILE)
     source = fetch.read_lock(lock_path)
     path = fetch.fetch(lock_path, data_dir)
     purchases, counts, last_day = read_twin(path)
@@ -171,6 +229,8 @@ def build(lock_path: Path, data_dir: Path, frame: Frame, out: Path, held_out: bo
     if held_out:
         files["references-held_out.csv"] = _write_csv(out / "references-held_out.csv", REFERENCE_COLUMNS, references["held_out"])
     kit_files = {"features.csv": _write_csv(out / "features.csv", FEATURE_COLUMNS, feature_rows)}
+    if frame.training_only:
+        kit_files[TRAINING_FILE] = _write_training(out, purchases, frame)
     by_date = defaultdict(list)
     for item_id, label in references["dev"]:
         by_date[item_id.split("@")[1]].append(label)
