@@ -103,14 +103,15 @@ def test_a_missing_questions_file_is_invalid_input(kit):
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_the_committed_gate_holds_nine_blocking_questions_and_only_target_and_evaluation_open_commands():
+def test_the_committed_gate_holds_ten_blocking_questions_and_only_target_and_evaluation_open_commands():
     phases = yaml.safe_load((ROOT / "questions.yaml").read_text(encoding="utf-8"))["phases"]
     assert [phase["phase"] for phase in phases] == ["framing", "data", "target", "modelling", "evaluation"]
     questions = [question for phase in phases for question in phase["questions"]]
-    assert len(questions) == 9 and all(question["blocking"] is True for question in questions)
-    assert len({question["id"] for question in questions}) == 9
+    assert {question["id"] for question in questions if not question["blocking"]} == {"training-fold-report"}
+    assert sum(question["blocking"] for question in questions) == 10
+    assert len({question["id"] for question in questions}) == len(questions) == 11
     target = next(phase for phase in phases if phase["phase"] == "target")
-    assert [question["id"] for question in target["questions"]] == ["target-label", "leakage-ratio"]
+    assert [question["id"] for question in target["questions"]] == ["target-label", "leakage-ratio", "training-only-dates"]
     assert {phase["phase"]: phase.get("opens", []) for phase in phases} == {
         "framing": [], "data": [], "target": ["run", "export"], "modelling": [], "evaluation": ["evaluate"]}
 def test_the_committed_development_answers_open_run_and_export_only():
@@ -122,14 +123,27 @@ def test_the_committed_development_answers_open_run_and_export_only():
     assert metadata["blocking"] == ["modelling-budget-and-stops"]
     assert [item["question"] for item in metadata["answers"]] == [
         "framing-task", "framing-metric", "data-cleaning", "target-label", "leakage-ratio",
+        "training-fold-report", "training-only-dates",
     ]
     log = {line["id"]: line for line in decisions.lines(ROOT)}
     for answer in metadata["answers"]:
         assert answer["counted"] is True
         decision = log[answer["decision"]]
         assert decision["mark"] == "RELAYED"
-        assert decision["source"] == "https://github.com/chadlis/hypotrail/issues/75#issuecomment-7223332432"
+        source_id = 7225276774 if answer["question"].startswith("training-") else 7223332432
+        assert decision["source"] == f"https://github.com/chadlis/hypotrail/issues/75#issuecomment-{source_id}"
         assert decision["rule"] == "owner-relayed@1"
+
+
+def test_training_only_date_policy_blocks_both_development_commands_without_its_own_answer(tmp_path):
+    from mlkit.gate import state
+
+    answers = yaml.safe_load((ROOT / "answers.yaml").read_text(encoding="utf-8"))
+    answers["answers"] = [answer for answer in answers["answers"] if answer["question"] != "training-only-dates"]
+    path = tmp_path / "answers.yaml"
+    path.write_text(yaml.safe_dump(answers), encoding="utf-8")
+    metadata = state(ROOT / "questions.yaml", path, ROOT)
+    assert (metadata["phase"], metadata["blocking"], metadata["open"]) == ("target", ["training-only-dates"], [])
 
 
 def test_when_development_answers_are_missing_run_and_export_exit_7_and_fetch_build_gate_and_decide_do_not(tmp_path):
