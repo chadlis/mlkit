@@ -57,7 +57,7 @@ def test_a_sentinel_label_planted_in_the_panel_is_in_no_file_of_the_export(twin)
     references.write_text(planted, encoding="utf-8")
     report = twin["build"] / "build.json"
     build_json = json.loads(report.read_text(encoding="utf-8"))
-    build_json["files"]["references-dev.csv"] = sha256(references)
+    build_json["files"]["references-dev.csv"] = {"sha256": sha256(references), "size_bytes": references.stat().st_size}
     report.write_text(json.dumps(build_json), encoding="utf-8")
     code, printed = run_reference(twin)
     assert code == 0

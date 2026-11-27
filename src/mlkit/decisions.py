@@ -26,6 +26,7 @@ PROCESSES = ("cli", "conductor", "evaluator")
 RULE = re.compile(r"[a-z0-9_-]+@[0-9]+")
 PULL_REQUEST = re.compile(r"https://github\.com/[^/]+/[^/]+/pull/[0-9]+@[0-9a-f]{40}")
 ID = re.compile(r"K-[0-9]{4,}")
+HUMAN_FIELDS = {"schema_version", "id", "time", "question", "option", "mark", "source", "by", "words"}
 
 
 def _refused(code: str, message: str, details: dict | None = None) -> KitError:
@@ -55,6 +56,29 @@ def lines(workdir: Path) -> list[dict]:
     if not path.exists():
         return []
     return [json.loads(text) for text in path.read_text(encoding="utf-8").splitlines() if text.strip()]
+
+
+def valid_human_line(line) -> bool:
+    """Check the C4 shape of a HUMAN line as recorded by the CLI."""
+    if not isinstance(line, dict) or set(line) != HUMAN_FIELDS:
+        return False
+    if (line["schema_version"], line["mark"], line["by"]) != (SCHEMA_VERSION, "HUMAN", "cli"):
+        return False
+    if not all(isinstance(line[name], str) and line[name].strip() for name in ("id", "question", "option", "words", "time")):
+        return False
+    if not ID.fullmatch(line["id"]):
+        return False
+    source = line["source"]
+    if not isinstance(source, dict) or not source or source.keys() - {"run", "stop", "pull_request"}:
+        return False
+    if not all(isinstance(value, str) and value.strip() for value in source.values()):
+        return False
+    if "pull_request" in source and not PULL_REQUEST.fullmatch(source["pull_request"]):
+        return False
+    try:
+        return dt.datetime.fromisoformat(line["time"]).utcoffset() is not None
+    except ValueError:
+        return False
 
 
 def level(line: dict) -> str:

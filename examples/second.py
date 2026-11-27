@@ -5,6 +5,7 @@ A pipeline holds `CANDIDATES` (a literal list of parameter sets, read without ru
 each against the budget before any of its code runs), `fit(train, params)` and `score(model, rows)`. `train` holds rows with their features and `label`; `rows` holds the same features without it."""
 
 CANDIDATES = [{"cap": 10}]
+FEATURES = ["frequency", "recency_days"]
 
 
 def _bucket(row, cap):
