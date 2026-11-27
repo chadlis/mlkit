@@ -103,12 +103,14 @@ def test_a_missing_questions_file_is_invalid_input(kit):
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_the_committed_gate_holds_eight_blocking_questions_and_only_target_and_evaluation_open_commands():
+def test_the_committed_gate_holds_nine_blocking_questions_and_only_target_and_evaluation_open_commands():
     phases = yaml.safe_load((ROOT / "questions.yaml").read_text(encoding="utf-8"))["phases"]
     assert [phase["phase"] for phase in phases] == ["framing", "data", "target", "modelling", "evaluation"]
     questions = [question for phase in phases for question in phase["questions"]]
-    assert len(questions) == 8 and all(question["blocking"] is True for question in questions)
-    assert len({question["id"] for question in questions}) == 8
+    assert len(questions) == 9 and all(question["blocking"] is True for question in questions)
+    assert len({question["id"] for question in questions}) == 9
+    target = next(phase for phase in phases if phase["phase"] == "target")
+    assert [question["id"] for question in target["questions"]] == ["target-label", "leakage-ratio"]
     assert {phase["phase"]: phase.get("opens", []) for phase in phases} == {
         "framing": [], "data": [], "target": ["run", "export"], "modelling": [], "evaluation": ["evaluate"]}
     assert yaml.safe_load((ROOT / "answers.yaml").read_text(encoding="utf-8")) == {"answers": []}

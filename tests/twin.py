@@ -152,7 +152,7 @@ def make_twin(root: Path, sheets: list[tuple[str, list[Line]]] | None = None, fr
     }
     (root / "data.lock.json").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
     if synthetic_threshold:
-        frame += "\nleakage: {threshold: 1.0}\n"
+        frame += "\nleakage: {ratio_to_ceiling: 1.0}\n"
     (root / "frame.yaml").write_text(frame, encoding="utf-8")
     registry = Path(__file__).resolve().parents[1] / "features.yaml"
     (root / "features.yaml").write_bytes(registry.read_bytes())

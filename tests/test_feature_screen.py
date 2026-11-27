@@ -2,15 +2,17 @@
 
 import csv
 import json
+from types import SimpleNamespace
 
 import pytest
 
-from mlkit import decisions, frame
+from mlkit import decisions, features, frame, run as launcher
+from mlkit.errors import KitError
 from twin import FRAME, build, make_twin, run, sha256
 
 
-def prepared_twin(tmp_path, threshold=None):
-    synthetic_frame = FRAME if threshold is None else FRAME + f"\nleakage: {{threshold: {threshold}}}\n"
+def prepared_twin(tmp_path, ratio=None):
+    synthetic_frame = FRAME if ratio is None else FRAME + f"\nleakage: {{ratio_to_ceiling: {ratio}}}\n"
     twin = make_twin(tmp_path, frame=synthetic_frame, synthetic_threshold=False)
     assert build(twin)[0] == 0
     return twin
@@ -80,9 +82,61 @@ def test_missing_owner_threshold_refuses_before_pipeline_import(tmp_path):
 
 
 def test_an_alone_predictive_feature_is_refused_before_pipeline_import(tmp_path):
-    twin = prepared_twin(tmp_path, threshold=0.49)
+    twin = prepared_twin(tmp_path, ratio=0.49)
     plant_label_as_a_feature(twin)
     assert_refusal(twin, "monetary", "FEATURE_LEAKAGE_REFUSED")
+
+
+def test_the_owner_policy_reads_the_ratio_to_the_ceiling():
+    configured = SimpleNamespace(values={"leakage": {"ratio_to_ceiling": 0.95}})
+    assert features.threshold(configured) == 0.95
+
+
+@pytest.mark.parametrize("policy", [
+    {"threshold": 0.95},
+    {"threshold": 0.95, "ratio_to_ceiling": 0.95},
+    {"ratio_to_ceiling": True},
+    {"ratio_to_ceiling": 1.01},
+    {"ratio_to_ceiling": -0.01},
+    {"ratio_to_ceiling": float("nan")},
+    {"ratio_to_ceiling": "0.95"},
+])
+def test_old_absolute_or_invalid_leakage_policies_are_refused(policy):
+    configured = SimpleNamespace(values={"leakage": policy})
+    with pytest.raises(KitError) as error:
+        features.threshold(configured)
+    assert error.value.code == "LEAKAGE_THRESHOLD_INVALID"
+
+
+def feature_rows(labels_by_date):
+    rows, labels = [], []
+    for as_of, current_labels in labels_by_date:
+        for rank, label in enumerate(current_labels):
+            rows.append({"item_id": f"{as_of}-{rank}", "as_of": as_of, "monetary": -rank})
+            labels.append(label)
+    return rows, labels
+
+
+@pytest.mark.parametrize(("top_positives", "refused"), [(18, False), (19, True)])
+def test_the_leakage_ratio_refuses_at_its_boundary(tmp_path, top_positives, refused):
+    # With forty positives and twenty selected Items, the ceiling is one half.
+    top = [1] * top_positives + [0] * (20 - top_positives)
+    remainder = [1] * (40 - top_positives) + [0] * (20 + top_positives)
+    rows, labels = feature_rows([("d", top + remainder)])
+    configured = SimpleNamespace(fraction=0.25, digest="fixture-frame")
+    if refused:
+        with pytest.raises(KitError) as error:
+            launcher._screen_features(tmp_path, configured, rows, labels, ("monetary",), 0.95, "fixture-build")
+        assert error.value.code == "FEATURE_LEAKAGE_REFUSED"
+    else:
+        launcher._screen_features(tmp_path, configured, rows, labels, ("monetary",), 0.95, "fixture-build")
+
+
+def test_the_leakage_ratio_uses_the_mean_of_date_ceilings(tmp_path):
+    # Pooling the dates would put this feature over the limit. The mean of their ceilings keeps it under.
+    rows, labels = feature_rows([("first", [1] * 40), ("second", [1] * 9 + [0, 1] + [0] * 9)])
+    configured = SimpleNamespace(fraction=0.5, digest="fixture-frame")
+    launcher._screen_features(tmp_path, configured, rows, labels, ("monetary",), 0.95, "fixture-build")
 
 
 @pytest.mark.parametrize("flags", [(), ("--null",)], ids=["normal", "null"])
@@ -92,14 +146,14 @@ def test_reference_refuses_a_missing_owner_threshold(tmp_path, flags):
 
 @pytest.mark.parametrize("flags", [(), ("--null",)], ids=["normal", "null"])
 def test_reference_screens_recency_against_the_original_dev_labels(tmp_path, flags):
-    twin = prepared_twin(tmp_path, threshold=0.49)
+    twin = prepared_twin(tmp_path, ratio=0.49)
     plant_label_as_a_feature(twin, "recency_days")
     assert_run_refused(twin, "FEATURE_LEAKAGE_REFUSED", "--reference", *flags)
 
 
 @pytest.mark.parametrize("binding", ["other frame", "other build", "incomplete", "exact"])
 def test_written_acknowledgement_must_cover_the_feature_frame_and_build(tmp_path, monkeypatch, binding):
-    twin = prepared_twin(tmp_path, threshold=0.49)
+    twin = prepared_twin(tmp_path, ratio=0.49)
     plant_label_as_a_feature(twin)
     frame_digest = "another-frame" if binding == "other frame" else frame.load(twin["frame"]).digest
     report = json.loads((twin["build"] / "build.json").read_text(encoding="utf-8"))

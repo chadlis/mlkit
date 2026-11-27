@@ -22,6 +22,9 @@ phases:
       - id: target-label
         text: "Are the label (a purchase in [as_of, as_of + 90 days)), the label cutoff 2011-12-10 and the maturity rule (as_of + 90 days <= the cutoff) in frame.yaml kept?"
         blocking: true
+      - id: leakage-ratio
+        text: "Is the pre-fit leakage screen set to refuse a single feature whose mean dev recall reaches 0.95 of the mean per-date ceiling min(1, k/P)?"
+        blocking: true
   - phase: modelling
     questions:
       - id: modelling-budget-and-stops

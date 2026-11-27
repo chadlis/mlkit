@@ -51,14 +51,19 @@ def require_registered(workdir: Path, names: tuple[str, ...]) -> None:
 
 
 def threshold(frame) -> float:
+    """Read the owner's ratio to the mean per-date ceiling."""
+    field = "leakage.ratio_to_ceiling"
     policy = frame.values.get("leakage")
     if policy is not None and not isinstance(policy, dict):
-        raise _refuse("LEAKAGE_THRESHOLD_INVALID", "leakage must be a mapping in the frame", field="leakage.threshold")
-    value = policy.get("threshold") if isinstance(policy, dict) else None
+        raise _refuse("LEAKAGE_THRESHOLD_INVALID", "leakage must be a mapping in the frame", field=field)
+    if isinstance(policy, dict) and "threshold" in policy:
+        raise _refuse("LEAKAGE_THRESHOLD_INVALID", "replace the absolute leakage.threshold with leakage.ratio_to_ceiling",
+                      field=field)
+    value = policy.get("ratio_to_ceiling") if isinstance(policy, dict) else None
     if value is None:
-        raise _refuse("LEAKAGE_THRESHOLD_MISSING", "the owner must provide leakage.threshold in the frame", field="leakage.threshold")
+        raise _refuse("LEAKAGE_THRESHOLD_MISSING", "the owner must provide leakage.ratio_to_ceiling in the frame", field=field)
     if type(value) not in (int, float) or not 0 <= value <= 1:
-        raise _refuse("LEAKAGE_THRESHOLD_INVALID", "leakage.threshold must be a finite number between zero and one", field="leakage.threshold")
+        raise _refuse("LEAKAGE_THRESHOLD_INVALID", "leakage.ratio_to_ceiling must be a finite number between zero and one", field=field)
     return float(value)
 
 
@@ -77,5 +82,5 @@ def acknowledgements(workdir: Path, frame_digest: str, build_digest: str) -> set
 
 
 def refuse_leakage(feature: str, frame_digest: str, build_digest: str) -> None:
-    raise _refuse("FEATURE_LEAKAGE_REFUSED", "a feature on its own exceeds the leakage threshold without written acknowledgement",
+    raise _refuse("FEATURE_LEAKAGE_REFUSED", "a feature on its own reaches the leakage threshold without written acknowledgement",
                   feature=feature, frame_digest=frame_digest, build_digest=build_digest)

@@ -47,13 +47,12 @@ def test_without_settings_leaves_settings_out_of_the_mapping_only(twin):
 
 
 def test_a_sentinel_label_planted_in_the_panel_is_in_no_file_of_the_export(twin):
-    # The plant gives every Item the same label, so any ranking reaches the ceiling: the "too good" stop is set out of reach.
-    twin["frame"].write_text(twin["frame"].read_text(encoding="utf-8").replace("recall_over_ceiling: 0.95", "recall_over_ceiling: 1.01"), encoding="utf-8")
+    # Every label carries the marker. Keeping distinct values preserves the fixture's non-perfect ranking.
     assert build(twin)[0] == 0
     references = twin["build"] / "references-dev.csv"
     text = references.read_text(encoding="utf-8")
     assert SENTINEL not in text
-    planted = text.replace(",1\n", f",{SENTINEL}\n").replace(",0\n", f",{SENTINEL}\n")
+    planted = text.replace(",1\n", f",9{SENTINEL}\n").replace(",0\n", f",{SENTINEL}\n")
     references.write_text(planted, encoding="utf-8")
     report = twin["build"] / "build.json"
     build_json = json.loads(report.read_text(encoding="utf-8"))
@@ -62,7 +61,9 @@ def test_a_sentinel_label_planted_in_the_panel_is_in_no_file_of_the_export(twin)
     code, printed = run_reference(twin)
     assert code == 0
     with gzip.open(twin["root"] / "preds" / f"{printed['details']['run_id']}.csv.gz", "rt", encoding="utf-8", newline="") as handle:
-        assert {row["label"] for row in csv.DictReader(handle)} == {SENTINEL}  # the plant reached the file the exporter reads
+        labels = {f"{row['entity_id']}@{row['as_of']}": row["label"] for row in csv.DictReader(handle)}
+        assert labels == {row["item_id"]: row["label"] for row in csv.DictReader(planted.splitlines())}
+        assert labels and all(SENTINEL in label for label in labels.values())
     assert export(twin, printed["details"]["run_id"])[0] == 0
     files = sorted(twin["export"].iterdir())
     assert [path.name for path in files] == ["mapping.json", "population.json", "scores.csv"]
