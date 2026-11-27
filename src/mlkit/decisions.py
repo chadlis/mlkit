@@ -2,9 +2,9 @@
 
 The writing process is named by `MLKIT_PROCESS`: unset or `cli` for the `mlkit` command, `conductor` or `evaluator` once
 `enter_process` has marked a process. The marker is inherited by every child process, and `enter_process` refuses to
-change it. It is a guard against accidental `HUMAN` writes, not a wall: a child process can reset the variable, and a shell
-that was never marked counts as `cli`. While a conductor marker file names a live process (`mlkit.markers`), `HUMAN` is
-refused whatever the variable says. A line's level is derived from its mark and source when it is cited, never stored."""
+change it. A child process can reset the variable, and a shell that was never marked counts as `cli`. While a conductor
+marker file names a live process (`mlkit.markers`), both kinds of recorded owner words are refused whatever the variable
+says. A line's level is derived from its mark and source when it is cited, never stored."""
 
 import datetime as dt
 import json
@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from mlkit import markers
 from mlkit.errors import EXIT_INVALID, KitError
@@ -27,6 +28,9 @@ RULE = re.compile(r"[a-z0-9_-]+@[0-9]+")
 PULL_REQUEST = re.compile(r"https://github\.com/[^/]+/[^/]+/pull/[0-9]+@[0-9a-f]{40}")
 ID = re.compile(r"K-[0-9]{4,}")
 HUMAN_FIELDS = {"schema_version", "id", "time", "question", "option", "mark", "source", "by", "words"}
+OWNER_MARKS = ("HUMAN", "RELAYED")
+RELAY_RULE = "owner-relayed@1"
+RELAYED_FIELDS = HUMAN_FIELDS | {"relayed_by", "rule"}
 
 
 def _refused(code: str, message: str, details: dict | None = None) -> KitError:
@@ -58,6 +62,36 @@ def lines(workdir: Path) -> list[dict]:
     return [json.loads(text) for text in path.read_text(encoding="utf-8").splitlines() if text.strip()]
 
 
+def _https_source(value) -> bool:
+    if not isinstance(value, str) or not value.startswith("https://") or "\\" in value:
+        return False
+    if any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in value):
+        return False
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError:
+        return False
+    return bool(url.hostname and url.username is None and url.password is None and (port is None or port > 0))
+
+
+def valid_relayed_line(line) -> bool:
+    """Check the offline shape required before a relay can count at the gate."""
+    if not isinstance(line, dict) or set(line) != RELAYED_FIELDS:
+        return False
+    if (line["schema_version"], line["mark"], line["by"], line["rule"]) != (SCHEMA_VERSION, "RELAYED", "cli", RELAY_RULE):
+        return False
+    if not all(isinstance(line[name], str) and line[name].strip()
+               for name in ("id", "question", "option", "time", "words", "relayed_by")):
+        return False
+    if not ID.fullmatch(line["id"]) or not _https_source(line["source"]):
+        return False
+    try:
+        return dt.datetime.fromisoformat(line["time"]).utcoffset() is not None
+    except ValueError:
+        return False
+
+
 def valid_human_line(line) -> bool:
     """Check the C4 shape of a HUMAN line as recorded by the CLI."""
     if not isinstance(line, dict) or set(line) != HUMAN_FIELDS:
@@ -83,8 +117,10 @@ def valid_human_line(line) -> bool:
 
 def level(line: dict) -> str:
     """`pr` for a `HUMAN` line whose `source.pull_request` has the form of ADR 0006 in chadlis/hypotrail, `relayed` for any other
-    `HUMAN` line, `none` for a `PROXY` line. `pr` means cited, form-checked offline, not verified with the forge: the pull
+    `HUMAN` line or a `RELAYED` line, `none` for a `PROXY` line. `pr` means cited and form-checked offline: the pull
     request may not exist, or may not be merged at that commit."""
+    if line["mark"] == "RELAYED":
+        return "relayed"
     if line["mark"] != "HUMAN":
         return "none"
     cited = line["source"].get("pull_request")
@@ -121,11 +157,13 @@ def _words(words_file: Path | None) -> str:
 
 
 def append(workdir: Path, *, question: str, option: str, mark: str, source: dict, by: str,
-           rule: str | None = None, words_file: Path | None = None) -> dict:
-    """Appends one line to the log and returns it. `HUMAN` is refused unless `by` is `cli`, `MLKIT_PROCESS` is unset or `cli`,
-    and no conductor marker of `workdir` or of `MLKIT_CONDUCTOR_DIR` names a live process (`mlkit.markers`)."""
+           rule: str | None = None, words_file: Path | None = None, words: str | None = None,
+           source_url: str | None = None, relayed_by: str | None = None) -> dict:
+    """Append a decision. Both owner marks require a CLI writer and no live conductor marker."""
     if not question.strip() or not option.strip():
         raise _refused("DECISION_EMPTY", "a decision names its question and the option kept")
+    if mark != "RELAYED" and any(value is not None for value in (words, source_url, relayed_by)):
+        raise _refused("RELAY_OPTIONS_REFUSED", "--words, --source and --relayed-by belong to RELAYED decisions")
     if mark == "PROXY":
         if rule is None:
             raise _refused("PROXY_WITHOUT_RULE", "a PROXY decision names its rule: --rule NAME@VERSION")
@@ -133,26 +171,41 @@ def append(workdir: Path, *, question: str, option: str, mark: str, source: dict
             raise _refused("PROXY_WITH_WORDS", "a PROXY decision holds a rule, not a person's words")
         if not RULE.fullmatch(rule):
             raise _refused("RULE_FORM", f"{rule} is not NAME@VERSION (lower case, digits, - and _)", {"rule": rule})
-    elif mark == "HUMAN":
-        if by != "cli" or process() != "cli":
-            raise _refused("HUMAN_REFUSED", f"the {by if by != 'cli' else process()}'s process cannot write HUMAN", {"by": by, "process": process()})
+    elif mark in OWNER_MARKS:
+        current = process()
+        if by != "cli" or current != "cli":
+            raise _refused(f"{mark}_REFUSED", f"the {by if by != 'cli' else current}'s process cannot write {mark}",
+                           {"by": by, "process": current})
         running, _ = markers.read(workdir)
         if running:
-            raise _refused("CONDUCTOR_RUNNING", f"a conductor's loop is running ({', '.join(map(str, running))}): HUMAN is refused while it runs",
+            raise _refused("CONDUCTOR_RUNNING", f"a conductor's loop is running ({', '.join(map(str, running))}): {mark} is refused while it runs",
                            {"markers": [str(marker) for marker in running]})
-        if rule is not None:
+        if mark == "HUMAN" and rule is not None:
             raise _refused("HUMAN_WITH_RULE", "a HUMAN decision holds the person's words, not a rule")
     else:
-        raise _refused("MARK_UNKNOWN", f"{mark} is neither HUMAN nor PROXY")
+        raise _refused("MARK_UNKNOWN", f"{mark} is outside the decision marks HUMAN, RELAYED and PROXY")
     if by not in PROCESSES:
         raise _refused("PROCESS_UNKNOWN", f"{by} names no writer of the log: {', '.join(PROCESSES)}")
-    source = _source(workdir, source)
-    words = _words(words_file) if mark == "HUMAN" else None
+    if mark == "RELAYED":
+        if rule is not None or words_file is not None or any(value is not None for value in source.values()):
+            raise _refused("RELAYED_WITH_LEGACY_OPTIONS", "a relayed decision uses --words, --source and --relayed-by with a fixed rule")
+        if not isinstance(words, str) or not words.strip():
+            raise _refused("RELAYED_WITHOUT_WORDS", "a relayed decision needs the owner's verbatim words")
+        if not isinstance(source_url, str) or not source_url.strip():
+            raise _refused("RELAYED_WITHOUT_SOURCE", "a relayed decision needs the URL of the owner's message")
+        if not _https_source(source_url):
+            raise _refused("RELAYED_SOURCE_FORM", "a relayed decision needs an absolute HTTPS source URL without credentials")
+        if not isinstance(relayed_by, str) or not relayed_by.strip():
+            raise _refused("RELAYED_WITHOUT_RELAY", "a relayed decision names the agent that copied the words")
+        evidence = {"words": words, "source": source_url, "relayed_by": relayed_by, "rule": RELAY_RULE}
+    else:
+        declared_source = _source(workdir, source)
+        evidence = {"words": _words(words_file)} if mark == "HUMAN" else {"rule": rule}
+        evidence["source"] = declared_source
     written = lines(workdir)
     number = max((int(line["id"][2:]) for line in written), default=0) + 1
     line = {"schema_version": SCHEMA_VERSION, "id": f"K-{number:04d}", "time": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "question": question, "option": option, "mark": mark,
-            **({"rule": rule} if mark == "PROXY" else {"words": words}), "source": source, "by": by}
+            "question": question, "option": option, "mark": mark, **evidence, "by": by}
     path = workdir / LOG
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:

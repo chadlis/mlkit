@@ -85,11 +85,11 @@ def clone(tmp_path_factory) -> Path:
 
 
 def gate_closed(work: Path) -> str:
-    """What `mlkit gate` says when a blocking question has no HUMAN answer, or nothing when the gate is open."""
+    """Report a closed development gate, even when later phases have separate questions."""
     done = kit_raw("gate", "--json", cwd=work)
     printed = json.loads(done.stdout)
     assert done.returncode in (0, 7), printed
-    return "" if done.returncode == 0 else printed["message"]
+    return "" if {"run", "export"} <= set(printed["details"]["open"]) else printed["message"]
 
 
 RULE = "keep-higher-dev-score@1"

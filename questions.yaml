@@ -1,5 +1,5 @@
 # The gate (docs/design.md, section 1): the blocking questions of each phase, and the commands a phase opens once every blocking
-# question up to it has a HUMAN answer. Each question asks the owner to confirm a value of frame.yaml or of the build.
+# question up to it has a HUMAN or RELAYED answer. Each question asks the owner to confirm a value of frame.yaml or of the build.
 # fetch, build, gate, decide, cite and status are not guarded. Answers go in answers.yaml, each naming a line of decisions/log.jsonl.
 # Chosen as a PROXY decision under D-166 (K-0002 in decisions/log.jsonl), not a HUMAN one.
 phases:

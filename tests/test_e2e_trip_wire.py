@@ -35,3 +35,12 @@ def test_only_unknown_workload_for_online_retail_ii_is_the_expected_failure(monk
 ])
 def test_any_other_hypotrail_failure_fails_the_end_to_end_test(monkeypatch, code, printed):
     assert raised_by(monkeypatch, code, printed) is AssertionError
+
+
+def test_pending_evaluation_does_not_skip_a_development_end_to_end_test(monkeypatch):
+    class Result:
+        returncode = 7
+        stdout = '{"message":"evaluation is blocked","details":{"open":["run","export"]}}'
+
+    monkeypatch.setattr(e2e_support, "kit_raw", lambda *args, **kwargs: Result())
+    assert e2e_support.gate_closed(Path(".")) == ""
