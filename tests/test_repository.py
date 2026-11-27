@@ -1,9 +1,11 @@
 """Rules on the committed files: the twin's lock, the end-to-end workflow and its pin, and no raw data. Offline; no model call."""
 
+import ast
 import importlib.util
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import yaml
@@ -57,6 +59,23 @@ def test_each_end_to_end_test_is_a_strict_expected_failure_until_hypotrail_impor
 def test_no_committed_code_imports_a_model_client():
     code = [ROOT / path for path in tracked() if path.endswith(".py")]
     assert code and not [path for path in code if re.search(r"^\s*(import|from)\s+(anthropic|openai)\b", path.read_text(encoding="utf-8"), re.M)]
+
+
+def test_runtime_imports_only_the_standard_library_and_pyyaml():
+    allowed = sys.stdlib_module_names | {"mlkit", "yaml"}
+    forbidden = []
+    for path in sorted((ROOT / "src").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                modules = [node.module]
+            else:
+                continue
+            for module in modules:
+                if module.partition(".")[0] not in allowed:
+                    forbidden.append((str(path.relative_to(ROOT)), node.lineno, module))
+    assert not forbidden
 
 
 def test_a_failed_download_is_its_own_blocked_job_and_the_end_to_end_job_is_then_skipped():
