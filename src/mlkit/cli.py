@@ -30,7 +30,7 @@ def _build(args) -> dict:
 def _run(args) -> dict:
     if args.reference == bool(args.pipeline):
         raise KitError("USAGE", EXIT_INVALID, "a run takes exactly one of --reference or --pipeline PATH, with --null as a modifier")
-    line = run.launch(args.frame, args.build, args.workdir, args.pipeline, args.null)
+    line = run.launch(args.frame, args.build, args.workdir, args.pipeline, args.null, dev_diagnostics=args.dev_diagnostics)
     said = f"null run {'at chance' if line['null']['passed'] else 'outside chance'}" if args.null else "counted"
     details = {"run_id": line["run_id"], "metric": line["metric"], "message": f"{line['run_id']} {said}: {line['metric']['name']} {line['metric']['value']}"}
     if args.null:
@@ -39,6 +39,9 @@ def _run(args) -> dict:
         count = line["excluded_untrainable_dates"]
         details["excluded_untrainable_dates"] = count
         details["message"] += f". Excluded untrainable dates: {count}"
+    if "dev_diagnostics" in line:
+        details["dev_diagnostics"] = line["dev_diagnostics"]
+        details["message"] += f". Development diagnostics: {line['dev_diagnostics']}"
     return details
 
 
@@ -111,6 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--reference", action="store_true", help="the reference rule (recency)")
     run.add_argument("--pipeline", type=Path, metavar="PATH", help="a pipeline module: fit and score on the dev windows")
     run.add_argument("--null", action="store_true", help="with --reference or --pipeline: permuted target, must score at chance")
+    run.add_argument("--dev-diagnostics", action="store_true", help="report development diagnostics for one counted classifier candidate")
     run.add_argument("--frame", type=Path, default=Path("frame.yaml"), metavar="FRAME")
     run.add_argument("--build", type=Path, default=Path("build"), metavar="DIR")
     run.add_argument("--workdir", type=Path, default=Path("."), metavar="DIR", help="where preds/ and experiments/registry.jsonl live")

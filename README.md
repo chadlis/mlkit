@@ -14,7 +14,7 @@ The launcher checks the reference rule and candidate pipelines against `features
 
 The three training-only dates in early 2010 give the first development dates a mature training fold. The launcher requires both labels in each of the first three development folds and reports how many later dates it excluded under the shared policy.
 
-`mlkit data-report` describes the training fold for the declared 2011-03-01 date in an ignored HTML file. The baseline examples fit a dummy classifier, logistic regression or a histogram gradient boosting classifier through the same counted launcher.
+`mlkit data-report` describes the training fold for the declared 2011-03-01 date in an ignored HTML file. The baseline examples fit a dummy classifier, logistic regression or a histogram gradient boosting classifier through the counted launcher. Add `--dev-diagnostics` to a baseline run to write aggregate development diagnostics under `experiments/diagnostics/`.
 
 ## Layout
 

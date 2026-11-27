@@ -68,6 +68,7 @@ def test_runtime_imports_only_approved_dependencies():
         package / "build.py": {"pandas"},
         package / "baselines.py": {"pandas", "skrub"},
         package / "data_report.py": {"pandas", "skrub"},
+        package / "diagnostics.py": {"pandas", "sklearn"},
     }
     forbidden = []
     for path in sorted((ROOT / "src").rglob("*.py")):
