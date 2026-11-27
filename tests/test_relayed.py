@@ -20,6 +20,13 @@ QUOTED = "  Example approval written for this test.\r\nKeep these words verbatim
 QUESTION = "Is the development scope accepted?"
 
 
+@pytest.fixture(autouse=True)
+def no_process_marker(monkeypatch):
+    for variable in (decisions.PROCESS_VARIABLE, markers.MARKER_VARIABLE):
+        monkeypatch.setenv(variable, "")
+        monkeypatch.delenv(variable)
+
+
 def relay(root, *args):
     return cli("decide", "--workdir", root, "--mark", "relayed", "--question", QUESTION,
                "--option", "accept", "--relayed-by", "Test relay", *args)
