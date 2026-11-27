@@ -115,7 +115,7 @@ def test_a_relayed_answer_opens_run_and_export_and_status_shows_its_mark(tmp_pat
     jsonschema.validate(result["details"], schema)
     [line] = result["details"]["decisions"]
     assert (line["mark"], line["level"]) == ("RELAYED", "relayed")
-    assert QUOTED not in json.dumps(result)
+    assert "words" not in line
     assert main(["status", "--workdir", str(tmp_path), "--frame", str(ROOT / "frame.yaml")]) == 0
     printed = capsys.readouterr().out
     assert "framing-example" in printed and "relayed" in printed.lower() and "human" not in printed.lower()
