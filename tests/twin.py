@@ -129,8 +129,8 @@ def planted_lines() -> tuple[list[Line], list[Line]]:
     return first, second
 
 
-def make_twin(root: Path, sheets: list[tuple[str, list[Line]]] | None = None, frame: str = FRAME) -> dict:
-    """Writes `data/<member>`, `data.lock.json` and `frame.yaml` under `root`; the member is in place, so no download happens."""
+def make_twin(root: Path, sheets: list[tuple[str, list[Line]]] | None = None, frame: str = FRAME, *, synthetic_threshold: bool = True) -> dict:
+    """Write the synthetic workspace, including a test-only screen policy when requested."""
     if sheets is None:
         first, second = planted_lines()
         sheets = [("Year 2010", first), ("Year 2011", second)]
@@ -151,7 +151,11 @@ def make_twin(root: Path, sheets: list[tuple[str, list[Line]]] | None = None, fr
         }],
     }
     (root / "data.lock.json").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+    if synthetic_threshold:
+        frame += "\nleakage: {threshold: 1.0}\n"
     (root / "frame.yaml").write_text(frame, encoding="utf-8")
+    registry = Path(__file__).resolve().parents[1] / "features.yaml"
+    (root / "features.yaml").write_bytes(registry.read_bytes())
     (root / "questions.yaml").write_text(OPEN_GATE, encoding="utf-8")
     return {"root": root, "data": data, "lock": root / "data.lock.json", "frame": root / "frame.yaml",
             "build": root / "build", "export": root / "export"}

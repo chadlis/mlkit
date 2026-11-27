@@ -20,8 +20,8 @@ from fractions import Fraction
 from pathlib import Path
 
 from mlkit import frame as frames
-from mlkit import gate, stops
-from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_HELD_OUT, EXIT_INVALID, EXIT_OPEN_STOP, EXIT_STOP, KitError
+from mlkit import features, gate, stops
+from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_FEATURE, EXIT_HELD_OUT, EXIT_INVALID, EXIT_OPEN_STOP, EXIT_STOP, KitError
 
 PREDS_COLUMNS = ["entity_id", "as_of", "window", "mature", "label", "score"]
 REGISTRY = Path("experiments") / "registry.jsonl"
@@ -176,17 +176,28 @@ def trainable(earlier: dt.date, at: dt.date, horizon: dt.timedelta) -> bool:
     return earlier + horizon <= at
 
 
-def _panel(build_dir: Path) -> tuple[list[dict], list[int]]:
+def _panel(build_dir: Path, names: tuple[str, ...]) -> tuple[list[dict], list[int]]:
     """The mature dev Items with their features, in the order of `items.csv`, and their labels apart."""
-    features = {row["item_id"]: row for row in _table(build_dir / "features.csv")}
+    items = [item for item in _table(build_dir / "items.csv") if item["partition"] == "dev" and item["mature"] == "true"]
+    item_ids = {item["item_id"] for item in items}
+    path = build_dir / "features.csv"
+    with path.open(encoding="utf-8", newline="") as stream:
+        reader = csv.DictReader(stream)
+        missing = sorted(set(names) - set(reader.fieldnames or ()))
+        if missing:
+            raise KitError("FEATURE_NOT_IN_BUILD", EXIT_FEATURE, "the build lacks the declared features", {"features": missing})
+        by_item = {row["item_id"]: row for row in reader if row["item_id"] in item_ids}
     labels = {row["item_id"]: int(row["label"]) for row in _table(build_dir / "references-dev.csv")}
     rows = []
-    for item in _table(build_dir / "items.csv"):
-        if item["partition"] == "dev" and item["mature"] == "true":
-            feature = features[item["item_id"]]
-            rows.append({"item_id": item["item_id"], "entity_id": item["entity_id"], "as_of": item["as_of"],
-                         "recency_days": int(feature["recency_days"]), "frequency": int(feature["frequency"]),
-                         "monetary": float(feature["monetary"])})
+    for item in items:
+        feature = by_item[item["item_id"]]
+        try:
+            values = {name: int(feature[name]) if name in ("recency_days", "frequency") else float(feature[name]) for name in names}
+            if not all(math.isfinite(value) for value in values.values()):
+                raise ValueError
+        except (ValueError, TypeError, OverflowError):
+            raise KitError("FEATURE_VALUE_INVALID", EXIT_FEATURE, "selected dev features must hold usable finite numbers") from None
+        rows.append({"item_id": item["item_id"], "entity_id": item["entity_id"], "as_of": item["as_of"], **values})
     return rows, [labels[row["item_id"]] for row in rows]
 
 
@@ -207,10 +218,8 @@ def _invalid_pipeline(path: Path, why: str) -> KitError:
     return KitError("PIPELINE_INVALID", EXIT_INVALID, f"{path}: {why}", {"pipeline": str(path)})
 
 
-def _declared_candidates(path: Path) -> list[dict]:
-    """The pipeline's `CANDIDATES`, read from its source without running it, so the budget is checked before any of its code runs.
-
-    It must be a literal list of parameter dicts; a pipeline without it has one candidate, `{}`."""
+def _pipeline_declaration(path: Path) -> tuple[list[dict], tuple[str, ...]]:
+    """Read candidate and feature declarations without importing the pipeline."""
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     except (OSError, UnicodeDecodeError, SyntaxError, ValueError) as error:
@@ -218,14 +227,14 @@ def _declared_candidates(path: Path) -> list[dict]:
     found = [node.value for node in tree.body if isinstance(node, ast.Assign)
              and any(isinstance(target, ast.Name) and target.id == "CANDIDATES" for target in node.targets)]
     if not found:
-        return [{}]
+        return [{}], features.declared(tree, path)
     try:
         candidates = ast.literal_eval(found[-1])
     except ValueError:
         raise _invalid_pipeline(path, "CANDIDATES must be a literal list of dicts") from None
     if not isinstance(candidates, list) or not candidates or not all(isinstance(params, dict) for params in candidates):
         raise _invalid_pipeline(path, "CANDIDATES must be a non-empty literal list of dicts")
-    return candidates
+    return candidates, features.declared(tree, path)
 
 
 def _load_pipeline(path: Path):
@@ -258,6 +267,22 @@ def _metric(frame: frames.Frame, rows: list[dict], labels: list[int], scores: li
     return {"name": frame.values["metric"]["name"], "fraction": frame.fraction, "value": value, "per_date": per_date}
 
 
+def _screen_features(workdir: Path, frame: frames.Frame, rows: list[dict], labels: list[int],
+                     names: tuple[str, ...], limit: float, build_digest: str) -> None:
+    acknowledged = features.acknowledgements(workdir, frame.digest, build_digest)
+    for name in names:
+        recalls = (
+            recall_at_top(
+                [(row["as_of"], row["item_id"], direction * row[name], label) for row, label in zip(rows, labels, strict=True)],
+                frame.fraction,
+            )[0]
+            for direction in (-1, 1)
+        )
+        recall = max((value for value in recalls if value is not None), default=None)
+        if recall is not None and recall > limit and name not in acknowledged:
+            features.refuse_leakage(name, frame.digest, build_digest)
+
+
 def _spent(workdir: Path, frame: frames.Frame) -> int:
     return sum(line.get("candidates_compared", 0) for line in registry_lines(workdir)
                if line["status"] == "counted" and line["frame_digest"] == frame.digest)
@@ -281,16 +306,26 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
                            {"open_stops": blocking})
         report = _checked_build(build_dir, frame)
         candidates = [None]
+        names = ("recency_days",)
         if pipeline:
-            candidates = _declared_candidates(pipeline)
+            candidates, names = _pipeline_declaration(pipeline)
             base["code_sha256"] = _sha256(pipeline)
+            base["features"] = list(names)
         spent, planned = _spent(workdir, frame), 0 if null or not pipeline else len(candidates)
         if spent + planned > frame.exploration_comparisons:
             raise KitError("BUDGET_EXCEEDED", EXIT_BUDGET,
                            f"{spent} of {frame.exploration_comparisons} comparisons are spent and this run would compare {planned}",
                            {"comparisons_spent": spent, "candidates_planned": planned, "comparisons_allowed": frame.exploration_comparisons})
+        features.require_registered(workdir, names)
+        limit = features.threshold(frame)
+        rows, labels = _panel(build_dir, names)
+        _screen_features(workdir, frame, rows, labels, names, limit, frames.digest_of(report))
         if pipeline:
             module = _load_pipeline(pipeline)
+            actual_names = getattr(module, "FEATURES", features.BUILD_FEATURES)
+            if not isinstance(actual_names, (list, tuple)) or tuple(actual_names) != names:
+                raise KitError("FEATURES_CHANGED", EXIT_FEATURE, "the imported feature declaration differs from the screened declaration",
+                               {"pipeline": str(pipeline)})
     except KitError as error:
         _append(workdir, {**base, "status": "refused", "code": error.code, "message": error.message, **error.details})
         raise
@@ -300,7 +335,6 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
         _append(workdir, {**base, "status": "stopped", "code": "CANDIDATES_CHANGED", "message": message, "stop": stop_id,
                           "candidates_declared": len(candidates)})
         raise KitError("CANDIDATES_CHANGED", EXIT_STOP, message, {"run_id": run_id, "stop": stop_id})
-    rows, labels = _panel(build_dir)
     if null:
         labels = _permuted(rows, labels)
     tried = []
