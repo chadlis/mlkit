@@ -307,11 +307,10 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
                            f"{spent} of {frame.exploration_comparisons} comparisons are spent and this run would compare {planned}",
                            {"comparisons_spent": spent, "candidates_planned": planned, "comparisons_allowed": frame.exploration_comparisons})
         features.require_registered(workdir, names)
-        if pipeline:
-            limit = features.threshold(frame)
+        limit = features.threshold(frame)
         rows, labels = _panel(build_dir, names)
+        _screen_features(workdir, frame, rows, labels, names, limit, frames.digest_of(report))
         if pipeline:
-            _screen_features(workdir, frame, rows, labels, names, limit, frames.digest_of(report))
             module = _load_pipeline(pipeline)
             actual_names = getattr(module, "FEATURES", features.BUILD_FEATURES)
             if not isinstance(actual_names, (list, tuple)) or tuple(actual_names) != names:

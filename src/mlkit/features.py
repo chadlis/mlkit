@@ -68,10 +68,10 @@ def acknowledgements(workdir: Path, frame_digest: str, build_digest: str) -> set
     prefix = "Acknowledge leakage screen for "
     result = set()
     for line in decisions.lines(workdir):
-        question = line.get("question", "")
-        if (line.get("mark") == "HUMAN" and line.get("option") == "acknowledge"
-                and isinstance(line.get("words"), str) and line["words"].strip()
-                and isinstance(question, str) and question.startswith(prefix) and question.endswith(suffix)):
+        if not decisions.valid_human_line(line) or line["option"] != "acknowledge":
+            continue
+        question = line["question"]
+        if question.startswith(prefix) and question.endswith(suffix):
             result.add(question[len(prefix):-len(suffix)])
     return result
 
