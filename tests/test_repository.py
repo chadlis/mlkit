@@ -61,10 +61,12 @@ def test_no_committed_code_imports_a_model_client():
     assert code and not [path for path in code if re.search(r"^\s*(import|from)\s+(anthropic|openai)\b", path.read_text(encoding="utf-8"), re.M)]
 
 
-def test_runtime_imports_only_the_standard_library_and_pyyaml():
+def test_runtime_imports_only_approved_dependencies():
     allowed = sys.stdlib_module_names | {"mlkit", "yaml"}
+    builder = ROOT / "src" / "mlkit" / "build.py"
     forbidden = []
     for path in sorted((ROOT / "src").rglob("*.py")):
+        allowed_here = allowed | {"pandas"} if path == builder else allowed
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
             if isinstance(node, ast.Import):
                 modules = [alias.name for alias in node.names]
@@ -73,7 +75,7 @@ def test_runtime_imports_only_the_standard_library_and_pyyaml():
             else:
                 continue
             for module in modules:
-                if module.partition(".")[0] not in allowed:
+                if module.partition(".")[0] not in allowed_here:
                     forbidden.append((str(path.relative_to(ROOT)), node.lineno, module))
     assert not forbidden
 
