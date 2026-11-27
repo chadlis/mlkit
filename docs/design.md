@@ -6,6 +6,11 @@ The kit is the producer side: its agents propose, its launcher fits, scores and 
 
 The public twin is Online Retail II (UCI Machine Learning Repository, dataset 502): the transactions of an online retailer from December 2009 to December 2011, with cancellations, placeholder codes and lines without a customer. It is under CC BY 4.0; the kit cites it (Chen, D. (2012). Online Retail II [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5CG6D), downloads it, checks it against a lock, and commits none of it.
 
+The population has two declared limits. [Owner decision D-216](https://github.com/chadlis/hypotrail/issues/75#issuecomment-7223332432)
+
+- There is no recency window. A customer with any purchase strictly before an as-of date remains eligible, including after a long period without a purchase.
+- The build drops rows without a customer id, about 23% of the source rows. The resulting population cannot represent those purchases.
+
 ## 1. The bricks
 
 | Brick | Does | Never does |

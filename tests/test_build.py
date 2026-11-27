@@ -9,7 +9,7 @@ import jsonschema
 import pytest
 
 from mlkit import evaluator
-from twin import build, sha256
+from twin import Line, T, build, make_twin, sha256
 
 
 def table(path):
@@ -39,6 +39,34 @@ def test_a_feature_never_uses_a_line_at_or_after_its_as_of_date(twin):
     assert features["10001@2011-02-01"] == {"item_id": "10001@2011-02-01", "recency_days": "31", "frequency": "2", "monetary": "506.00"}
     # 10005 buys first on 2011-01-15: no Item at 2011-01-01.
     assert "10005@2011-01-01" not in features and "10005@2011-02-01" in features
+
+
+def test_a_first_purchase_at_midnight_makes_a_customer_eligible_only_for_later_dates(tmp_path):
+    twin = make_twin(tmp_path, [("Purchases", [
+        Line("500001", "10001", T("2011-01-01 00:00")),
+        Line("500002", "10002", T("2010-12-31 23:59:59")),
+        Line("500003", None, T("2011-05-15 18:00")),
+    ])])
+    assert build(twin)[0] == 0
+    dev = table(twin["build"] / "references-dev.csv")
+    assert {row["item_id"] for row in dev} == {
+        "10002@2011-01-01", "10001@2011-02-01", "10002@2011-02-01",
+    }
+
+
+@pytest.mark.parametrize(("invoice", "quantity"), [("C500001", 1), ("500001", 0), ("500001", -1)])
+def test_earlier_lines_that_are_not_purchases_do_not_make_a_customer_eligible(tmp_path, invoice, quantity):
+    twin = make_twin(tmp_path, [("Purchases", [
+        Line(invoice, "10001", T("2010-12-01 12:00"), quantity=quantity),
+        Line("500002", "10002", T("2010-12-31 23:59:59")),
+        Line("500003", "10001", T("2011-01-15 12:00")),
+        Line("500004", None, T("2011-05-15 18:00")),
+    ])])
+    assert build(twin)[0] == 0
+    dev = table(twin["build"] / "references-dev.csv")
+    assert {row["item_id"] for row in dev} == {
+        "10002@2011-01-01", "10001@2011-02-01", "10002@2011-02-01",
+    }
 
 
 def test_the_declared_cleaning_rules_drop_lines_without_a_customer_and_the_repeated_sheet_overlap(twin):
