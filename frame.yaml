@@ -14,3 +14,7 @@ windows:
 metric: {name: recall_at_top_fraction, fraction: 0.1, per: as_of, aggregate: mean}
 # Candidate comparisons allowed on the dev windows, evaluator readings of the held-out dates, and the compute ceiling.
 budget: {held_out_readings: 1, exploration_comparisons: 10, compute: {wall_seconds: 600, runs_per_cycle: 3}}
+# The stop thresholds (docs/design.md, section 6), a PROXY decision under D-166 (K-0002 in decisions/log.jsonl): a counted run stops
+# when its mean recall reaches 0.95 of the mean ceiling min(1, k/P), after 3 counted runs without a gain of 0.005 over the best,
+# or when it spends the last comparison of the budget.
+stops: {too_good: {recall_over_ceiling: 0.95}, stagnation: {runs: 3, min_gain: 0.005}, budget_reached: true}

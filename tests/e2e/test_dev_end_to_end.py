@@ -1,4 +1,5 @@
-"""The dev end-to-end test (D-170): the kit's exports of the reference run and of `examples/second.py`, each imported and assessed by Hypotrail on the twin, then compared.
+"""The dev end-to-end test (D-170): the kit's exports of the reference run and of `examples/second.py`, each imported and assessed by Hypotrail on the twin, then compared,
+and the kit's `PROXY` decision on that Comparison cited by a Hypotrail Decision.
 
 How the build's files reach the `online_retail_ii` Workload, and the Scorer's id, are the ranking Track's (M1) to fix; the contract-pin pull request that removes the marker sets them."""
 
@@ -6,7 +7,7 @@ import json
 
 import pytest
 
-from e2e_support import EXAMPLES, WORKLOAD, HypotrailNotReady, found, hypotrail, table
+from e2e_support import EXAMPLES, WORKLOAD, HypotrailNotReady, found, hypotrail, proxy_decision_is_cited_by_hypotrail, table
 
 SCORER = "ranking_recall_at_top_v1"
 
@@ -32,7 +33,7 @@ def imported_and_assessed(export, study, request_id, references_id):
     return assessed["assessment"]
 
 
-def test_two_runs_exports_are_assessed_by_hypotrail_with_the_kit_s_metric_and_compared_once(produced, tmp_path):
+def test_two_runs_exports_are_assessed_by_hypotrail_with_the_kit_s_metric_compared_once_and_decided_by_a_cited_kit_proxy(produced, tmp_path):
     build_json = json.loads((produced["build"] / "build.json").read_text(encoding="utf-8"))
     verified = hypotrail("data", "verify", "--workload", WORKLOAD, "--examples-dir", EXAMPLES)
     assert set(build_json["files"].values()) <= set(found(verified, "sha256"))
@@ -50,3 +51,6 @@ def test_two_runs_exports_are_assessed_by_hypotrail_with_the_kit_s_metric_and_co
     compared = hypotrail("compare", "--study", study, "--control", assessments[0], "--candidate", assessments[1], "--examples-dir", EXAMPLES)
     [roles] = list(found(compared["comparison"], "roles"))
     assert roles == {"control_assessment_id": assessments[0], "candidate_assessment_id": assessments[1]}
+
+    proxy_decision_is_cited_by_hypotrail(produced["work"], study, compared["comparison"]["comparison_id"], produced["run"], produced["run_second"],
+                                         "k3-keep")

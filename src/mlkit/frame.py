@@ -26,6 +26,10 @@ class Frame:
     held_out: tuple[dt.date, ...]
     fraction: float
     exploration_comparisons: int
+    too_good: float
+    stagnation_runs: int
+    stagnation_gain: float
+    budget_reached: bool
 
     def mature(self, as_of: dt.date) -> bool:
         return as_of + self.horizon <= self.label_cutoff
@@ -81,7 +85,11 @@ def load(path: Path) -> Frame:
                       label_cutoff=dt.date.fromisoformat(str(values["label_cutoff"])),
                       dev=tuple(windows["dev"]), held_out=tuple(windows["held_out"]),
                       fraction=float(values["metric"]["fraction"]),
-                      exploration_comparisons=int(values["budget"]["exploration_comparisons"]))
+                      exploration_comparisons=int(values["budget"]["exploration_comparisons"]),
+                      too_good=float(values["stops"]["too_good"]["recall_over_ceiling"]),
+                      stagnation_runs=int(values["stops"]["stagnation"]["runs"]),
+                      stagnation_gain=float(values["stops"]["stagnation"]["min_gain"]),
+                      budget_reached=bool(values["stops"]["budget_reached"]))
     except (KeyError, TypeError, ValueError) as error:
         raise _invalid(path, f"lacks a usable value ({error})") from None
     if not frame.dev or not frame.held_out:

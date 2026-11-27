@@ -83,6 +83,7 @@ Hypotrail's References (the labels it scores against) are read by Hypotrail only
 
 - A `PROXY` line without a `rule`, or a `HUMAN` line without `words`, is refused.
 - The conductor's process refuses to write `HUMAN`, whatever it is given. An escalation parks the branch and waits; it is never answered by a rule.
+- The writing process is named by `MLKIT_PROCESS`, which the conductor and the evaluator entry point set for themselves and their children; unset, it is `cli`. A `HUMAN` line is written only by `mlkit decide --mark human --words-file FILE` in an unmarked process.
 - Gate answers count only when `HUMAN`. A `PROXY` answer may be proposed and shown; it opens nothing.
 - `HUMAN` means "a person's words were transcribed"; it does not authenticate anyone. The authenticated act is a pull request merged from a human account. The log says which.
 - `mlkit cite ID` prints the line's citation (`kit-citation/1`), which a Hypotrail Decision may hold as its `source`. Its level is derived, never stored: `pr` for a `HUMAN` line that cites a pull request in that form, `relayed` for any other `HUMAN` line, `none` for a `PROXY` line.
@@ -114,7 +115,7 @@ The launcher's exit codes, after the ancestor kit:
 
 Every command prints, with `--json`, one object `{"ok", "code", "exit", "message", "details"}`. An exit number means something only with its repository: a reader of several repositories reads the `code`.
 
-A stop is resumed only by a `HUMAN` decision that cites it. The null run (permuted target) must score at chance; if it does not, the pipeline learns from noise and the run stops.
+The thresholds are in `frame.yaml` (`stops`): a counted run is too good when its mean recall reaches a share of the mean ceiling min(1, k/P), stagnation fires after N counted runs without a minimum gain over the best, and the run that spends the last comparison of the budget stops. A fired stop rule writes `stops/STOP-<run>.json` with its rule and run. A stop is resumed only by a `HUMAN` decision that cites it. Its `source.stop` names the stop. The null run (permuted target) must score at chance; if it does not, the pipeline learns from noise and the run stops.
 
 ## 7. Driving the kit
 

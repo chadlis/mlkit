@@ -61,9 +61,23 @@ def test_no_committed_code_imports_a_model_client():
 
 def test_a_failed_download_is_its_own_blocked_job_and_the_end_to_end_job_is_then_skipped():
     jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "e2e.yml").read_text(encoding="utf-8"))["jobs"]
-    assert set(jobs) == {"fetch", "e2e"} and jobs["e2e"]["needs"] == "fetch"
+    assert set(jobs) == {"fetch", "gate", "e2e"} and jobs["e2e"]["needs"] == "fetch"
     fetch_runs = "\n".join(step.get("run", "") for step in jobs["fetch"]["steps"])
     assert "mlkit fetch" in fetch_runs and "blocked: UCI download failed" in fetch_runs and "exit 1" in fetch_runs
     assert not [step for step in jobs["fetch"]["steps"] if step.get("continue-on-error")]
     e2e_runs = "\n".join(step.get("run", "") for step in jobs["e2e"]["steps"])
     assert "pytest tests/e2e" in e2e_runs and "pytest" not in fetch_runs
+
+
+def test_a_closed_gate_is_a_green_job_with_a_blocked_warning_and_no_committed_file_answers_its_questions():
+    jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "e2e.yml").read_text(encoding="utf-8"))["jobs"]
+    runs = "\n".join(step.get("run", "") for step in jobs["gate"]["steps"])
+    notice = "blocked: the gate is closed (8 questions await the owner's own words)"
+    assert "mlkit gate" in runs and f"::warning::{notice}" in runs and f'echo "{notice}" >> "$GITHUB_STEP_SUMMARY"' in runs
+    # A closed gate (exit 7) is a notice, not a failure; any other refusal of `mlkit gate` still fails the job.
+    assert '"$code" -eq 7' in runs and 'exit "$code"' in runs and "exit 1" not in runs
+    assert "needs" not in jobs["gate"] and not [step for step in jobs["gate"]["steps"] if step.get("continue-on-error")]
+    assert "gate" not in str(jobs["e2e"].get("needs"))
+    answers = [path for path in tracked() if path.endswith(("answers.yaml", "answers.yml"))]
+    assert answers == ["answers.yaml"]
+    assert yaml.safe_load((ROOT / "answers.yaml").read_text(encoding="utf-8")) == {"answers": []}

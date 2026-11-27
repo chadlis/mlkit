@@ -5,8 +5,8 @@ import json
 import sys
 from pathlib import Path
 
-from mlkit import build, export, fetch, frame, run
-from mlkit.errors import EXIT_HELD_OUT, EXIT_INVALID, EXIT_OK, KitError
+from mlkit import build, decisions, export, fetch, frame, gate, run
+from mlkit.errors import EXIT_GATE, EXIT_HELD_OUT, EXIT_INVALID, EXIT_OK, KitError
 
 
 def _fetch(args) -> dict:
@@ -39,6 +39,25 @@ def _run(args) -> dict:
 def _export(args) -> dict:
     result = export.export(args.run, args.workdir, args.out, args.without_settings)
     return {"message": f"{result['items']} Items of {args.run} exported to {args.out}", **result}
+
+
+def _decide(args) -> dict:
+    source = {"run": args.run, "stop": args.stop, "pull_request": args.pull_request}
+    line = decisions.append(args.workdir, question=args.question, option=args.option, mark=args.mark.upper(), source=source,
+                            by=decisions.process(), rule=args.rule, words_file=args.words_file)
+    return {"message": f"{line['id']} {line['mark']} by {line['by']}: {line['option']}", "id": line["id"], "line": line}
+
+
+def _cite(args) -> dict:
+    citation = decisions.cite(args.workdir, args.id)
+    return {"message": citation, "citation": citation}
+
+
+def _gate(args) -> dict:
+    found = gate.state(args.questions, args.answers, args.workdir)
+    if found["blocking"]:
+        raise KitError("GATE_BLOCKED", EXIT_GATE, f"phase {found['phase']}: {', '.join(found['blocking'])} without a HUMAN answer", found)
+    return {"message": f"no blocking question is left; open: {', '.join(found['open']) or 'nothing'}", **found}
 
 
 class _Parser(argparse.ArgumentParser):
@@ -84,6 +103,26 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="leave `settings` out of mapping.json, for the Hypotrail commits that refuse it (MAPPING_KEY_UNKNOWN)",
     )
+
+    decide = command("decide", "append one decision to decisions/log.jsonl, marked PROXY with its rule or HUMAN with a person's words file", _decide)
+    decide.add_argument("--question", required=True, metavar="TEXT", help="what is decided: a gate question, a stop, a candidate kept")
+    decide.add_argument("--option", required=True, metavar="TEXT", help="the option kept")
+    decide.add_argument("--mark", required=True, choices=["proxy", "human"])
+    decide.add_argument("--rule", metavar="NAME@VERSION", help="PROXY only, required: the rule applied")
+    decide.add_argument("--words-file", type=Path, metavar="FILE", help="HUMAN only, required: a file the person wrote, read whole")
+    decide.add_argument("--run", metavar="RUN_ID", help="cite a run of experiments/registry.jsonl")
+    decide.add_argument("--stop", metavar="STOP_ID", help="cite a stop of stops/")
+    decide.add_argument("--pull-request", metavar="URL@COMMIT", help="cite a merged pull request: https://github.com/<owner>/<repo>/pull/<n>@<40-hex merge commit>")
+    decide.add_argument("--workdir", type=Path, default=Path("."), metavar="DIR", help="where decisions/, stops/ and experiments/ live")
+
+    cite = command("cite", "print the kit-citation/1 line of a decision that exists at the kit commit", _cite)
+    cite.add_argument("id", metavar="K-NNNN")
+    cite.add_argument("--workdir", type=Path, default=Path("."), metavar="DIR", help="the kit checkout that holds decisions/log.jsonl")
+
+    gate = command("gate", "the gate: the phase, its blocking questions without a HUMAN answer, and the commands open", _gate)
+    gate.add_argument("--questions", type=Path, default=Path("questions.yaml"), metavar="FILE")
+    gate.add_argument("--answers", type=Path, default=Path("answers.yaml"), metavar="FILE")
+    gate.add_argument("--workdir", type=Path, default=Path("."), metavar="DIR", help="where decisions/log.jsonl lives")
     return parser
 
 
@@ -102,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
         if not getattr(args, "handler", None):
-            raise KitError("USAGE", EXIT_INVALID, "a command is required: fetch, build, run or export")
+            raise KitError("USAGE", EXIT_INVALID, "a command is required: fetch, build, run, export, decide, cite or gate")
         details = args.handler(args)
         result = {"ok": True, "code": "OK", "exit": EXIT_OK, "message": details.pop("message", "done"), "details": details}
     except KitError as error:

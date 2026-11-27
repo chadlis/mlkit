@@ -20,12 +20,15 @@ from fractions import Fraction
 from pathlib import Path
 
 from mlkit import frame as frames
-from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_HELD_OUT, EXIT_INVALID, EXIT_STOP, KitError
+from mlkit import gate, stops
+from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_HELD_OUT, EXIT_INVALID, EXIT_OPEN_STOP, EXIT_STOP, KitError
 
 PREDS_COLUMNS = ["entity_id", "as_of", "window", "mature", "label", "score"]
 REGISTRY = Path("experiments") / "registry.jsonl"
 HELD_OUT = "references-held_out.csv"
 NULL_RULE, NULL_Z, NULL_SEED = "null-hypergeometric-z@1", 3, 0
+CANDIDATES_RULE = "candidates-unchanged@1"
+TOO_GOOD_RULE, STAGNATION_RULE, BUDGET_RULE = "too-good@1", "stagnation@1", "budget-reached@1"
 
 
 def recall_at_top(rows, fraction: float) -> tuple[float | None, dict[str, float | None]]:
@@ -124,6 +127,38 @@ def chance_band(rows, fraction: float) -> tuple[float, float, float]:
     mean = sum(expected) / len(expected)
     half = NULL_Z * math.sqrt(variance) / len(expected)
     return mean, mean - half, mean + half
+
+
+def ceiling(rows, fraction: float) -> float:
+    """The mean, over the dates that hold a positive, of the best recall the top `fraction` can reach: min(1, k/P) for binary labels.
+
+    `rows` holds (as_of, label)."""
+    by_date = defaultdict(list)
+    for as_of, label in rows:
+        by_date[as_of].append(int(label))
+    bests = []
+    for labels in by_date.values():
+        total = sum(labels)
+        if total:
+            top = math.ceil(Fraction(str(fraction)) * len(labels))
+            bests.append(sum(sorted(labels, reverse=True)[:top]) / total)
+    return sum(bests) / len(bests)
+
+
+def too_good(value: float | None, ceiling_value: float, threshold: float) -> bool:
+    """The rule `too-good@1`: the mean recall reaches `threshold` of the mean ceiling."""
+    return value is not None and value >= threshold * ceiling_value
+
+
+def stagnates(values: list[float], runs: int, gain: float) -> bool:
+    """The rule `stagnation@1`: the last `runs` counted values, in order, each fall short of the best before them by more than `gain`."""
+    best, streak = None, 0
+    for value in values:
+        if best is None or value >= best + gain:
+            best, streak = value, 0
+        else:
+            streak += 1
+    return streak >= runs
 
 
 def trainable(earlier: dt.date, at: dt.date, horizon: dt.timedelta) -> bool:
@@ -229,6 +264,11 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
     elif pipeline:
         base["pipeline"] = str(pipeline)
     try:
+        gate.require(workdir, "run")
+        blocking = stops.open_stops(workdir)
+        if blocking:
+            raise KitError("STOP_OPEN", EXIT_OPEN_STOP, f"{', '.join(blocking)} open: a stop is resumed only by a HUMAN decision that cites it",
+                           {"open_stops": blocking})
         report = _checked_build(build_dir, frame)
         candidates = [None]
         if pipeline:
@@ -244,6 +284,12 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
     except KitError as error:
         _append(workdir, {**base, "status": "refused", "code": error.code, "message": error.message, **error.details})
         raise
+    if pipeline and getattr(module, "CANDIDATES", [{}]) != candidates:
+        message = f"{pipeline} declared {len(candidates)} candidates when the budget was checked, and holds others once imported"
+        stop_id = stops.fire(workdir, run_id, CANDIDATES_RULE, "CANDIDATES_CHANGED", message)
+        _append(workdir, {**base, "status": "stopped", "code": "CANDIDATES_CHANGED", "message": message, "stop": stop_id,
+                          "candidates_declared": len(candidates)})
+        raise KitError("CANDIDATES_CHANGED", EXIT_STOP, message, {"run_id": run_id, "stop": stop_id})
     rows, labels = _panel(build_dir)
     if null:
         labels = _permuted(rows, labels)
@@ -260,11 +306,33 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
     preds.parent.mkdir(parents=True, exist_ok=True)
     preds.write_bytes(_preds_bytes([[row["entity_id"], row["as_of"], "dev", "true", label, score] for row, label, score in zip(rows, labels, scores)]))
     line = {**base, "status": "counted", **shared, "candidates_compared": planned, "comparisons_spent": spent,
-            "preds": preds.relative_to(workdir).as_posix(), "preds_sha256": _sha256(preds), "metric": metric}
+            "preds": preds.relative_to(workdir).as_posix(), "preds_sha256": _sha256(preds), "metric": metric,
+            "ceiling": ceiling([(row["as_of"], label) for row, label in zip(rows, labels)], frame.fraction)}
     if pipeline:
         line.update(candidates=[{"params": p, "value": m["value"]} for p, _, m in tried], kept=kept)
+    fired = _fired(workdir, frame, line)
+    if fired:
+        rule, code, message = fired[0]
+        line["stop"] = stops.fire(workdir, run_id, rule, code, message)
     _append(workdir, line)
+    if fired:
+        raise KitError(code, EXIT_STOP, message, {"run_id": run_id, "stop": line["stop"], "rules": [rule for rule, _, _ in fired]})
     return line
+
+
+def _fired(workdir: Path, frame: frames.Frame, line: dict) -> list[tuple[str, str, str]]:
+    """The stop rules of the frame that this counted run fires, in the order too good, stagnation, budget reached."""
+    value, fired = line["metric"]["value"], []
+    if too_good(value, line["ceiling"], frame.too_good):
+        fired.append((TOO_GOOD_RULE, "TOO_GOOD", f"{line['run_id']} scores {value}, at least {frame.too_good} of the ceiling {line['ceiling']:.4f}: too good to trust"))
+    history = [earlier["metric"]["value"] for earlier in registry_lines(workdir) if earlier["status"] == "counted"
+               and earlier["frame_digest"] == frame.digest and earlier["kind"] != "null" and earlier["metric"]["value"] is not None]
+    if value is not None and stagnates(history + [value], frame.stagnation_runs, frame.stagnation_gain):
+        fired.append((STAGNATION_RULE, "STAGNATION",
+                      f"{frame.stagnation_runs} counted runs in a row without a gain of {frame.stagnation_gain} over the best"))
+    if frame.budget_reached and line["candidates_compared"] and line["comparisons_spent"] + line["candidates_compared"] >= frame.exploration_comparisons:
+        fired.append((BUDGET_RULE, "BUDGET_REACHED", f"{line['run_id']} spends the last of the {frame.exploration_comparisons} comparisons of the budget"))
+    return fired
 
 
 def _null_line(workdir: Path, frame: frames.Frame, base: dict, rows: list[dict], labels: list[int], tried: list) -> dict:
@@ -276,11 +344,11 @@ def _null_line(workdir: Path, frame: frames.Frame, base: dict, rows: list[dict],
     line = {**base, "status": "passed" if passed else "stopped", "candidates_compared": 0, "metric": farthest,
             "null": {"rule": NULL_RULE, "seed": NULL_SEED, "expected": expected, "low": low, "high": high, "passed": passed,
                      "values": [metric["value"] for metric in metrics]}}
+    message = f"under a permuted target the run scores {farthest['value']}, outside the chance band [{low:.4f}, {high:.4f}]: it learns from noise"
     if not passed:
         line["code"] = "NULL_NOT_AT_CHANCE"
+        line["stop"] = stops.fire(workdir, base["run_id"], NULL_RULE, "NULL_NOT_AT_CHANCE", message)
     _append(workdir, line)
     if not passed:
-        raise KitError("NULL_NOT_AT_CHANCE", EXIT_STOP,
-                       f"under a permuted target the run scores {farthest['value']}, outside the chance band [{low:.4f}, {high:.4f}]: it learns from noise",
-                       {"run_id": base["run_id"], "null": line["null"]})
+        raise KitError("NULL_NOT_AT_CHANCE", EXIT_STOP, message, {"run_id": base["run_id"], "null": line["null"], "stop": line["stop"]})
     return line

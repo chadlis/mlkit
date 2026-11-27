@@ -47,6 +47,8 @@ def test_without_settings_leaves_settings_out_of_the_mapping_only(twin):
 
 
 def test_a_sentinel_label_planted_in_the_panel_is_in_no_file_of_the_export(twin):
+    # The plant gives every Item the same label, so any ranking reaches the ceiling: the "too good" stop is set out of reach.
+    twin["frame"].write_text(twin["frame"].read_text(encoding="utf-8").replace("recall_over_ceiling: 0.95", "recall_over_ceiling: 1.01"), encoding="utf-8")
     assert build(twin)[0] == 0
     references = twin["build"] / "references-dev.csv"
     text = references.read_text(encoding="utf-8")

@@ -4,6 +4,7 @@ import csv
 from collections import Counter
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -17,8 +18,13 @@ class HypotrailNotReady(Exception):
     """Hypotrail refuses `online_retail_ii` as an unknown Workload: the one expected failure until its ranking Track imports, assesses and compares."""
 
 
+def kit_raw(*args, cwd: Path, env: dict | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-m", "mlkit.cli", *map(str, args)], cwd=cwd, capture_output=True, text=True,
+                          env={**os.environ, **(env or {})})
+
+
 def kit(*args, cwd: Path) -> dict:
-    done = subprocess.run([sys.executable, "-m", "mlkit.cli", *map(str, args), "--json"], cwd=cwd, capture_output=True, text=True)
+    done = kit_raw(*args, "--json", cwd=cwd)
     printed = json.loads(done.stdout)
     assert done.returncode == 0, printed
     return printed["details"]
@@ -69,3 +75,67 @@ def references_problems(held: list[str], items: list[dict]) -> list[str]:
     problems += [f"{item_id} has no row" for item_id in sorted(expected - rows)]
     problems += [f"{item_id} is not a mature dev Item" for item_id in sorted(set(rows) - set(expected))]
     return problems
+
+
+def clone(tmp_path_factory) -> Path:
+    """A scratch clone of the kit, whose commits a citation of its decision log can name."""
+    work = tmp_path_factory.mktemp("kit") / "mlkit"
+    subprocess.run(["git", "clone", "--quiet", str(ROOT), str(work)], check=True)
+    return work
+
+
+def gate_closed(work: Path) -> str:
+    """What `mlkit gate` says when a blocking question has no HUMAN answer, or nothing when the gate is open."""
+    done = kit_raw("gate", "--json", cwd=work)
+    printed = json.loads(done.stdout)
+    assert done.returncode in (0, 7), printed
+    return "" if done.returncode == 0 else printed["message"]
+
+
+RULE = "keep-higher-dev-score@1"
+CITATION = re.compile(r"kit:chadlis/mlkit@(?P<commit>[0-9a-f]{40}):decisions/log\.jsonl#(?P<id>K-[0-9]{4,});mark=PROXY;level=none")
+
+
+def keep_higher_dev_score(control: dict, candidate: dict) -> str:
+    """The rule `keep-higher-dev-score@1` of the end-to-end tests: `candidate` when the candidate run's dev metric is higher, `control`
+    otherwise, a tie included."""
+    return "candidate" if candidate["metric"]["value"] > control["metric"]["value"] else "control"
+
+
+def git(work: Path, *args) -> str:
+    done = subprocess.run(["git", "-c", "user.name=mlkit-e2e", "-c", "user.email=e2e@example.invalid", *map(str, args)], cwd=work,
+                          capture_output=True, text=True, check=True)
+    return done.stdout
+
+
+def proxy_decision_is_cited_by_hypotrail(work: Path, study: Path, artifact: str, control: dict, candidate: dict, request_id: str) -> dict:
+    """`mlkit decide --mark proxy --rule ...`, a commit of the log, `mlkit cite`, then `hypotrail decide --author proxy --source <citation>`
+    on `artifact`; with the conductor's process refused a `HUMAN` line on the way. Returns the Hypotrail Decision."""
+    question = f"Keep {candidate['run_id']} over {control['run_id']} after their comparison?"
+    option = keep_higher_dev_score(control, candidate)
+    decided = kit("decide", "--mark", "proxy", "--rule", RULE, "--question", question, "--option", option, "--run", candidate["run_id"], cwd=work)
+    git(work, "add", "decisions/log.jsonl")
+    git(work, "commit", "--quiet", "-m", f"{decided['id']}: the end-to-end test's PROXY decision")
+
+    words = work / "words.txt"
+    words.write_text("Example words written for this end-to-end test, not a person's: keep it.\n", encoding="utf-8")
+    before = (work / "decisions" / "log.jsonl").read_bytes()
+    attempt = kit_raw("decide", "--mark", "human", "--words-file", words, "--question", question, "--option", option, "--run", candidate["run_id"],
+                      "--json", cwd=work, env={"MLKIT_PROCESS": "conductor"})
+    assert (attempt.returncode, json.loads(attempt.stdout)["code"]) == (2, "HUMAN_REFUSED"), attempt.stdout
+    assert (work / "decisions" / "log.jsonl").read_bytes() == before
+
+    cited = kit_raw("cite", decided["id"], cwd=work)
+    assert cited.returncode == 0, cited.stderr
+    citation = cited.stdout.removesuffix("\n")
+    parts = CITATION.fullmatch(citation)
+    assert parts and parts["id"] == decided["id"], citation
+    at_commit = [json.loads(text) for text in git(work, "show", f"{parts['commit']}:decisions/log.jsonl").splitlines()]
+    assert [line for line in at_commit if line["id"] == decided["id"]] == [decided["line"]]
+
+    status = hypotrail("status", "--study", study)
+    decision = hypotrail("decide", "--study", study, "--author", "proxy", "--question", question, "--option", option, "--source", citation,
+                         "--artifact", artifact, "--request-id", request_id, "--read-sequence", status["write_sequence"])["decision"]
+    assert decision["source"].encode("utf-8") == cited.stdout.encode("utf-8").removesuffix(b"\n")
+    assert decision["author"] == "proxy"
+    return decision
