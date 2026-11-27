@@ -45,8 +45,11 @@ def hypotrail(*args) -> dict:
     code, printed = hypotrail_raw(*args)
     if code != 0:
         error = printed.get("error") or {}
-        said = f"hypotrail {' '.join(map(str, args))} exited {code}: {printed}"
-        if error.get("code") == "UNKNOWN_WORKLOAD" and (error.get("details") or {}).get("workload") == WORKLOAD:
+        error_code = error.get("code") or "UNSTRUCTURED_OUTPUT"
+        if not isinstance(error_code, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]*", error_code):
+            error_code = "UNSTRUCTURED_OUTPUT"
+        said = f"hypotrail {args[0]} exited {code}: {error_code}"
+        if error_code == "UNKNOWN_WORKLOAD" and (error.get("details") or {}).get("workload") == WORKLOAD:
             raise HypotrailNotReady(said)
         raise AssertionError(said)
     return printed
@@ -121,13 +124,15 @@ def stage_dev_workload(source: Path, scratch: Path) -> tuple[Path, Path]:
 
 
 def references_problems(held: list[str], items: list[dict]) -> list[str]:
-    """What keeps `held`, the Item IDs of a References set's rows, from being one row per mature dev Item: counts, not only sets."""
+    """Count differences from one Reference per mature dev Item without publishing subject IDs."""
     expected = Counter(row["item_id"] for row in items if row["partition"] == "dev" and row["mature"] == "true")
     rows = Counter(held)
-    problems = [f"{item_id} has {count} rows" for item_id, count in sorted(rows.items()) if count > 1]
-    problems += [f"{item_id} has no row" for item_id in sorted(expected - rows)]
-    problems += [f"{item_id} is not a mature dev Item" for item_id in sorted(set(rows) - set(expected))]
-    return problems
+    counts = {
+        "IDs with duplicate Reference rows": sum(count > 1 for count in rows.values()),
+        "mature dev Items missing a Reference": len(expected - rows),
+        "References outside the mature dev set": len(set(rows) - set(expected)),
+    }
+    return [f"{category}: {count}" for category, count in counts.items() if count]
 
 
 def clone(tmp_path_factory) -> Path:

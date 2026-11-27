@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from e2e_support import EXAMPLES, WORKLOAD, HypotrailNotReady, hypotrail, hypotrail_raw, references_problems, table
+from e2e_support import WORKLOAD, HypotrailNotReady, hypotrail, hypotrail_raw, references_problems, stage_dev_workload, table
 
 pytestmark = pytest.mark.xfail(
     strict=True,
@@ -25,13 +25,15 @@ def references_of(study, spec) -> list[str]:
 
 def test_the_study_s_references_hold_one_row_per_mature_dev_item_and_no_immature_item(produced, tmp_path):
     study = tmp_path / "study"
-    init = hypotrail("init", "--workload", WORKLOAD, "--study", study, "--examples-dir", EXAMPLES)
+    examples, build = stage_dev_workload(produced["build"], tmp_path / "ranking")
+    init = hypotrail("init", "--workload", WORKLOAD, "--study", study, "--examples-dir", examples, "--build-dir", build)
     assert references_problems(references_of(study, init["study"]), table(produced["build"] / "items.csv")) == []
 
 
 def test_importing_a_population_that_holds_an_immature_item_is_refused(produced, tmp_path):
     study = tmp_path / "study"
-    hypotrail("init", "--workload", WORKLOAD, "--study", study, "--examples-dir", EXAMPLES)
+    examples, build = stage_dev_workload(produced["build"], tmp_path / "ranking")
+    hypotrail("init", "--workload", WORKLOAD, "--study", study, "--examples-dir", examples, "--build-dir", build)
     export = produced["export"]
     immature = next(row["item_id"] for row in table(produced["build"] / "items.csv") if row["mature"] == "false")
     population = json.loads((export / "population.json").read_text(encoding="utf-8"))
@@ -39,7 +41,7 @@ def test_importing_a_population_that_holds_an_immature_item_is_refused(produced,
     scores = (export / "scores.csv").read_text(encoding="utf-8") + f"{immature},0\n"
     (tmp_path / "scores.csv").write_text(scores, encoding="utf-8")
     hypotrail("import", "ml", "--study", study, "--source", export / "scores.csv", "--mapping", export / "mapping.json",
-              "--population", export / "population.json", "--request-id", "k1-accepted", "--examples-dir", EXAMPLES)
+              "--population", export / "population.json", "--request-id", "k1-accepted", "--examples-dir", examples)
     code, printed = hypotrail_raw("import", "ml", "--study", study, "--source", tmp_path / "scores.csv", "--mapping", export / "mapping.json",
-                                  "--population", tmp_path / "population.json", "--request-id", "k1-immature", "--examples-dir", EXAMPLES)
+                                  "--population", tmp_path / "population.json", "--request-id", "k1-immature", "--examples-dir", examples)
     assert code == 2 and printed["ok"] is False

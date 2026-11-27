@@ -37,6 +37,17 @@ def test_any_other_hypotrail_failure_fails_the_end_to_end_test(monkeypatch, code
     assert raised_by(monkeypatch, code, printed) is AssertionError
 
 
+def test_hypotrail_failure_reports_the_status_without_subprocess_output(monkeypatch):
+    token = "synthetic-private-payload"
+    reply = {"ok": False, "error": {"code": "VERIFY_FAILED", "details": {"token": token}}, "stderr": token}
+    monkeypatch.setattr(e2e_support, "hypotrail_raw", lambda *args: (3, reply))
+
+    with pytest.raises(AssertionError, match="VERIFY_FAILED") as failure:
+        e2e_support.hypotrail("data", "verify", "--workload", "online_retail_ii")
+
+    assert token not in str(failure.value)
+
+
 def test_pending_evaluation_does_not_skip_a_development_end_to_end_test(monkeypatch):
     class Result:
         returncode = 7
