@@ -22,7 +22,7 @@ Planned modules are marked "later".
   - `gate.py`: reads the phases of `questions.yaml` and the answers of `answers.yaml`, each a pointer to a line of the decision log; only a `HUMAN` line counts. It guards `run` and `export` (and, later, `evaluate`); `fetch`, `build`, `gate`, `decide`, `cite` and `status` are not guarded.
   - `run.py`: the launcher, the only way to fit and score: the reference rule or a pipeline, each with a null run under a permuted target; it checks the exploration budget before fitting and refuses a build that holds held-out References.
   - `roles.py` (later): the agent roles and the inputs each may read.
-  - `decisions.py`: the decision log, with its `HUMAN` and `PROXY` marks, and its citation. A process marked `conductor` or `evaluator` (`MLKIT_PROCESS`, inherited by its children) cannot write `HUMAN`.
+  - `decisions.py`: the decision log, with its `HUMAN` and `PROXY` marks, and its citation. A process marked `conductor` or `evaluator` (`MLKIT_PROCESS`, inherited by its children) is refused `HUMAN`; the marker guards against accidents and is not a wall.
   - `stops.py`: the stop files under `stops/`, open until a `HUMAN` decision cites them. The launcher fires them: null run outside chance, candidates changed between check and fit, too good, stagnation, budget reached.
   - `conductor.py` (later): the automatic loop, under budget.
   - `evaluator.py`: the entry point of the evaluator job, the only writer of the held-out References.
