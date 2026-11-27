@@ -14,6 +14,8 @@ The launcher checks the reference rule and candidate pipelines against `features
 
 The three training-only dates in early 2010 give the first development dates a mature training fold. The launcher requires both labels in each of the first three development folds and reports how many later dates it excluded under the shared policy.
 
+`mlkit data-report` describes the training fold for the declared 2011-03-01 date in an ignored HTML file. The baseline examples fit a dummy classifier, logistic regression or a histogram gradient boosting classifier through the same counted launcher.
+
 ## Layout
 
 Planned modules are marked "later".
@@ -50,8 +52,10 @@ Planned modules are marked "later".
 ```
 uv run mlkit fetch                  # downloads the twin once into data/, checked against data.lock.json
 uv run mlkit build                  # build/: items.csv, features.csv, references-dev.csv, build.json
+uv run mlkit data-report            # experiments/training-table.html for the declared training fold
 uv run mlkit run --reference        # preds/r-0001.csv.gz and a line in experiments/registry.jsonl, once the gate opens run (exit 7 before)
 uv run mlkit run --pipeline examples/second.py   # counted against the exploration budget of frame.yaml (exit 8 beyond it)
+uv run mlkit run --pipeline examples/logistic.py # one baseline candidate, counted like every other pipeline
 uv run mlkit run --pipeline examples/second.py --null   # permuted target: outside the chance band, the run stops (exit 3)
 uv run mlkit export --run r-0001    # export/: scores.csv, mapping.json, population.json
 uv run mlkit decide --mark proxy --rule NAME@VERSION --question TEXT --option TEXT --run r-0001   # a PROXY line in decisions/log.jsonl

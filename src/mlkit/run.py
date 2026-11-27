@@ -251,6 +251,24 @@ def _training_fold(examples: list[tuple[dt.date, dict, int]], at: dt.date, horiz
     return ((row, label) for earlier, row, label in examples if trainable(earlier, at, horizon))
 
 
+def report_training_rows(build_dir: Path, frame: frames.Frame) -> list[dict]:
+    """Registered built-in features and labels for the single declared report fold."""
+    at = frame.training_report_date
+    if at is None:
+        raise KitError("TRAINING_REPORT_NOT_DECLARED", EXIT_INVALID, "the frame has no declared training report date")
+    _, training_bytes = _checked_build(build_dir, frame)
+    names = features.BUILD_FEATURES
+    earlier_dev = tuple(day for day in frame.dev if trainable(day, at, frame.horizon))
+    rows, labels = _panel(build_dir, names, earlier_dev)
+    early_rows, early_labels = _training_only(training_bytes, names, frame.training_only)
+    examples = _training_examples(rows + early_rows, labels + early_labels)
+    training = [{**row, "label": label} for row, label in _training_fold(examples, at, frame.horizon)]
+    if not training:
+        raise KitError("TRAINING_REPORT_EMPTY", EXIT_INVALID, "the declared report date has no mature training Items",
+                       {"as_of": at.isoformat()})
+    return training
+
+
 def _untrainable_dates(frame: frames.Frame, examples: list[tuple[dt.date, dict, int]]) -> set[str]:
     if not frame.exclude_untrainable_dates:
         return set()

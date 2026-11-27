@@ -63,10 +63,15 @@ def test_no_committed_code_imports_a_model_client():
 
 def test_runtime_imports_only_approved_dependencies():
     allowed = sys.stdlib_module_names | {"mlkit", "yaml"}
-    builder = ROOT / "src" / "mlkit" / "build.py"
+    package = ROOT / "src" / "mlkit"
+    tabular = {
+        package / "build.py": {"pandas"},
+        package / "baselines.py": {"pandas", "skrub"},
+        package / "data_report.py": {"pandas", "skrub"},
+    }
     forbidden = []
     for path in sorted((ROOT / "src").rglob("*.py")):
-        allowed_here = allowed | {"pandas"} if path == builder else allowed
+        allowed_here = allowed | tabular.get(path, set())
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
             if isinstance(node, ast.Import):
                 modules = [alias.name for alias in node.names]
