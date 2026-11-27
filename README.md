@@ -40,6 +40,8 @@ Planned modules are marked "later".
 
 ## Usage
 
+`mlkit build` writes a `ranking-build/1` report. Its file entries record the SHA-256 digest and byte size of each output.
+
 ```
 uv run mlkit fetch                  # downloads the twin once into data/, checked against data.lock.json
 uv run mlkit build                  # build/: items.csv, features.csv, references-dev.csv, build.json

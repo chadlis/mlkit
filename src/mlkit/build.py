@@ -118,12 +118,13 @@ def panel(purchases: dict[str, Purchases], frame: Frame, held_out: bool) -> tupl
     return items, features, references
 
 
-def _write_csv(path: Path, header: list[str], rows: list) -> str:
+def _write_csv(path: Path, header: list[str], rows: list) -> dict:
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle, lineterminator="\n")
         writer.writerow(header)
         writer.writerows(rows)
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    content = path.read_bytes()
+    return {"sha256": hashlib.sha256(content).hexdigest(), "size_bytes": len(content)}
 
 
 def build(lock_path: Path, data_dir: Path, frame: Frame, out: Path, held_out: bool = False) -> dict:
@@ -147,6 +148,7 @@ def build(lock_path: Path, data_dir: Path, frame: Frame, out: Path, held_out: bo
         by_date[item_id.split("@")[1]].append(label)
     rates = {as_of: sum(labels) / len(labels) for as_of, labels in sorted(by_date.items())}
     report = {
+        "schema_version": "ranking-build/1",
         "source": {"dataset_id": source.get("dataset_id"), "member": source["member"], "sha256": source["sha256"]},
         "frame_digest": frame.digest,
         "label_cutoff": frame.label_cutoff.isoformat(),
