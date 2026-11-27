@@ -10,6 +10,8 @@ Under construction. The builder, the frame, the reference run and the exporter r
 
 **The gate is closed.** `questions.yaml` holds eight blocking questions that confirm the values of `frame.yaml` and of the build, and `answers.yaml` holds no answer. Until the owner answers them in his own words, as `HUMAN` lines of the decision log, `mlkit run` and `mlkit export` exit 7, the `gate` job of `e2e.yml` stays green with a "blocked" warning (any other refusal of the gate fails it), and the run-based end-to-end tests, the citation test included, stay dark (skipped). The green test `tests/e2e/test_gate_on_the_twin.py` proves that `run` exits 7 at the closed gate. No test answers a question and nothing bypasses the gate.
 
+Candidate pipelines use the registry in `features.yaml` and pass a leakage screen on mature dev Items before fitting. Once the gate opens, a pipeline still exits 4 with `LEAKAGE_THRESHOLD_MISSING` until the owner supplies `leakage.threshold` in the frame. See the feature screen in `docs/design.md`.
+
 ## Layout
 
 Planned modules are marked "later".

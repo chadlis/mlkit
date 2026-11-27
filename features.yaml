@@ -1,0 +1,3 @@
+recency_days: Days since the last purchase before the as-of date.
+frequency: Distinct purchase invoices before the as-of date.
+monetary: Total purchase amount before the as-of date.

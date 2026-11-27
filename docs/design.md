@@ -121,6 +121,14 @@ Every command prints, with `--json`, one object `{"ok", "code", "exit", "message
 
 The thresholds are in `frame.yaml` (`stops`): a counted run is too good when its mean recall reaches a share of the mean ceiling min(1, k/P), stagnation fires after N counted runs without a minimum gain over the best, and the run that spends the last comparison of the budget stops. A fired stop rule writes `stops/STOP-<run>.json` with its rule and run. A stop is resumed only by a `HUMAN` decision that cites it. Its `source.stop` names the stop. The null run (permuted target) must score at chance; if it does not, the pipeline learns from noise and the run stops.
 
+### Pipeline feature screen
+
+`features.yaml` in the kit work directory maps each registered feature name to its description. The launcher reads a pipeline's literal `FEATURES` list from the source before importing it. A pipeline without `FEATURES` uses the builder's standard feature columns. The launcher refuses unknown names with `FEATURE_UNREGISTERED` and supplies only the selected features alongside Item metadata. The fixed reference rule uses the registered `recency_days` feature.
+
+The frame's owner supplies `leakage.threshold`, a finite number between zero and one. A pipeline with no value exits 4 with `LEAKAGE_THRESHOLD_MISSING`. For each selected feature, the launcher ranks mature dev Items by that feature alone, in both directions, and takes the larger of the two recalls under the frame's ranking metric. Ranking the raw values requires no fit. The screen uses the original dev labels even for a pipeline requested with `--null`. A feature whose recall exceeds the limit is refused with `FEATURE_LEAKAGE_REFUSED` before the launcher imports or fits the pipeline, unless a written acknowledgement covers the feature, frame digest and canonical build-report digest.
+
+An acknowledgement is a `HUMAN` line with the person's words, question "Acknowledge leakage screen for FEATURE in frame FRAME_DIGEST and build BUILD_DIGEST?" and option `acknowledge`. The screen uses the same dev inputs the launcher will fit on. Its raw-feature ranking can flag a suspicious association for review, with the existing null check still exercised when the pipeline runs.
+
 ## 7. Driving the kit
 
 **Accompanied.** The person works in a chat session (the agent guide) with the kit's repository open. Before proposing a run, the guide reads `mlkit status` and `mlkit gate`: runs left in the budget, open stops, the phase. The person asks for a candidate; the guide asks the `explorer` role for a pipeline, or the person writes it. The launcher runs it and counts it. The guide then points to the registry line and the report; it shows numbers where they are written and does not retype them. A retained candidate is exported and imported into a dev Study of Hypotrail, where the person compares and decides in their own words. The guide says who made each choice: the person, a role, a `PROXY` rule, or the launcher.
