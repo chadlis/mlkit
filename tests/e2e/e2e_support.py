@@ -2,9 +2,11 @@
 
 import csv
 from collections import Counter
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -65,6 +67,57 @@ def found(document, key):
 def table(path: Path) -> list[dict]:
     with path.open(encoding="utf-8", newline="") as handle:
         return list(csv.DictReader(handle))
+
+
+def stage_dev_workload(source: Path, scratch: Path) -> tuple[Path, Path]:
+    """Supply the ranking CLI with an explicit, private copy of the development build."""
+    metadata_path = source / "build.json"
+    if metadata_path.is_symlink() or not metadata_path.is_file():
+        raise ValueError("build.json must be a regular development build file")
+    build_bytes = metadata_path.read_bytes()
+    build = json.loads(build_bytes)
+    development_files = ("items.csv", "references-dev.csv")
+    if set(build["files"]) != set(development_files):
+        raise ValueError("The development build must declare only items.csv and references-dev.csv")
+    for name in development_files:
+        path = source / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"{name} must be a regular development build file")
+
+    scratch.mkdir(mode=0o700)
+    private_build = scratch / "build"
+    private_build.mkdir(mode=0o700)
+    examples = scratch / "examples"
+    workload = examples / WORKLOAD
+    workload.mkdir(parents=True)
+    for name in development_files:
+        shutil.copyfile(source / name, private_build / name)
+    (private_build / "build.json").write_bytes(build_bytes)
+
+    [twin] = json.loads((ROOT / "data.lock.json").read_bytes())["sources"]
+    notice = f"{twin['citation']}\nLicence: {twin['license']}\n".encode()
+    (workload / "NOTICE").write_bytes(notice)
+    files = {**build["files"], "build.json": {"sha256": hashlib.sha256(build_bytes).hexdigest(), "size_bytes": len(build_bytes)}}
+    common = {
+        "as_of": build["label_cutoff"],
+        "license": twin["license"],
+        "notice": "NOTICE",
+        "notice_sha256": hashlib.sha256(notice).hexdigest(),
+    }
+    manifest = {
+        "schema_version": "data-manifest/1",
+        "sources": [{"dataset_id": name, **common, **metadata} for name, metadata in files.items()],
+    }
+    (workload / "data-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    declaration = {
+        "track": "ranking",
+        "horizon_days": 90,
+        "question": "Does the imported score rank likely repeat purchasers?",
+        "objective": "Rank customers by repeat-purchase likelihood.",
+        "limitations": [],
+    }
+    (workload / "workload.json").write_text(json.dumps(declaration), encoding="utf-8")
+    return examples, private_build
 
 
 def references_problems(held: list[str], items: list[dict]) -> list[str]:
