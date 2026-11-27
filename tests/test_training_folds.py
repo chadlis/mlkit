@@ -3,6 +3,8 @@
 import csv
 import datetime as dt
 import json
+import os
+from pathlib import Path
 
 import pytest
 
@@ -51,8 +53,6 @@ def table(path):
 
 
 def test_the_committed_frame_declares_training_dates_outside_evaluation_and_one_report_date():
-    from pathlib import Path
-
     selected = frame.load(Path(__file__).resolve().parents[1] / "frame.yaml")
     assert [day.isoformat() for day in selected.training_only] == ["2010-01-01", "2010-02-01", "2010-03-01"]
     assert not set(selected.training_only) & set(selected.as_of)
@@ -155,7 +155,7 @@ def test_a_changed_training_file_is_refused_before_any_fit(tmp_path):
     assert (code, document["code"]) == (6, "BUILD_DIGEST_MISMATCH")
 
 
-@pytest.mark.parametrize("kind", ["symlink", "directory"])
+@pytest.mark.parametrize("kind", ["symlink", "hardlink", "directory"])
 def test_the_launcher_refuses_a_training_alias_before_any_hash_or_read(tmp_path, monkeypatch, kind):
     twin = training_twin(tmp_path, negative_history=True)
     assert build(twin)[0] == 0
@@ -165,27 +165,107 @@ def test_the_launcher_refuses_a_training_alias_before_any_hash_or_read(tmp_path,
     artifact.unlink()
     if kind == "symlink":
         artifact.symlink_to(protected_fixture)
+    elif kind == "hardlink":
+        artifact.hardlink_to(protected_fixture)
     else:
         artifact.mkdir()
 
     digest = launcher._sha256
+    real_open = os.open
 
     def watched(path):
         assert path != artifact, "training aliases must be refused before a digest reads them"
         return digest(path)
 
+    def watched_open(path, flags, *args, **kwargs):
+        assert os.fsdecode(path) != str(artifact), "a training alias must not be opened"
+        return real_open(path, flags, *args, **kwargs)
+
     monkeypatch.setattr(launcher, "_sha256", watched)
+    monkeypatch.setattr(os, "open", watched_open)
     code, document = run(twin, "--reference")
     assert (code, document["code"]) == (6, "TRAINING_ARTIFACT_INVALID")
 
 
-def test_build_refuses_training_symlinks_without_changing_the_target(tmp_path):
+@pytest.mark.parametrize("kind", ["symlink", "hardlink"])
+def test_build_refuses_training_links_without_changing_the_target(tmp_path, kind):
     twin = training_twin(tmp_path)
     out = twin["build"]
     out.mkdir()
     protected_fixture = tmp_path / "protected-synthetic.csv"
     protected_fixture.write_text("synthetic sentinel\n", encoding="utf-8")
-    (out / "training.csv").symlink_to(protected_fixture)
+    if kind == "symlink":
+        (out / "training.csv").symlink_to(protected_fixture)
+    else:
+        (out / "training.csv").hardlink_to(protected_fixture)
     code, document = build(twin)
     assert protected_fixture.read_text(encoding="utf-8") == "synthetic sentinel\n"
     assert (code, document["code"]) == (6, "TRAINING_ARTIFACT_INVALID")
+
+
+def test_a_training_file_swapped_for_a_fifo_is_opened_nonblocking_and_refused(tmp_path, monkeypatch):
+    twin = training_twin(tmp_path, negative_history=True)
+    assert build(twin)[0] == 0
+    artifact = twin["build"] / "training.csv"
+    real_open = os.open
+
+    def swapped(path, flags, *args, **kwargs):
+        if os.fsdecode(path) == str(artifact):
+            assert flags & os.O_NONBLOCK
+            artifact.unlink()
+            os.mkfifo(artifact)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", swapped)
+    code, document = run(twin, "--reference")
+    assert (code, document["code"]) == (6, "TRAINING_ARTIFACT_INVALID")
+
+
+def test_a_training_inode_gaining_a_second_link_during_open_is_refused(tmp_path, monkeypatch):
+    twin = training_twin(tmp_path, negative_history=True)
+    assert build(twin)[0] == 0
+    artifact = twin["build"] / "training.csv"
+    real_open = os.open
+
+    def linked(path, flags, *args, **kwargs):
+        if os.fsdecode(path) == str(artifact):
+            (tmp_path / "synthetic-alias.csv").hardlink_to(artifact)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", linked)
+    code, document = run(twin, "--reference")
+    assert (code, document["code"]) == (6, "TRAINING_ARTIFACT_INVALID")
+
+
+@pytest.mark.parametrize(("kind", "expected"), [
+    ("stale", (2, "FRAME_CHANGED")),
+    ("public", (6, "TRAINING_BUILD_INVALID")),
+    ("undeclared", (6, "TRAINING_BUILD_INVALID")),
+])
+def test_the_launcher_checks_training_metadata_before_reading_the_artifact(tmp_path, monkeypatch, kind, expected):
+    twin = make_twin(tmp_path) if kind == "undeclared" else training_twin(tmp_path, negative_history=True)
+    assert build(twin)[0] == 0
+    artifact = twin["build"] / "training.csv"
+    manifest = twin["build"] / "build.json"
+    if kind == "stale":
+        text = twin["frame"].read_text(encoding="utf-8")
+        twin["frame"].write_text(text.replace("2010-10-01", "2010-09-01"), encoding="utf-8")
+    else:
+        report = json.loads(manifest.read_text(encoding="utf-8"))
+        if kind == "public":
+            report["files"]["training.csv"] = report["kit_files"].pop("training.csv")
+        else:
+            artifact.write_text("synthetic unframed bytes\n", encoding="utf-8")
+            report["kit_files"]["training.csv"] = {
+                "sha256": sha256(artifact), "size_bytes": artifact.stat().st_size,
+            }
+        manifest.write_text(json.dumps(report), encoding="utf-8")
+    real_open = os.open
+
+    def watched(path, flags, *args, **kwargs):
+        assert os.fsdecode(path) != str(artifact), "training metadata must be validated before opening the artifact"
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", watched)
+    code, document = run(twin, "--reference")
+    assert (code, document["code"]) == expected

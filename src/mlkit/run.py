@@ -90,11 +90,19 @@ def _checked_build(build_dir: Path, frame: frames.Frame) -> tuple[dict, bytes | 
         report = json.loads((build_dir / "build.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise KitError("BUILD_MISSING", EXIT_DATA, f"no build.json in {build_dir}: run mlkit build first", {"build": str(build_dir)}) from None
-    if HELD_OUT in report["files"] or HELD_OUT in report["kit_files"]:
+    files, kit_files = report["files"], report["kit_files"]
+    if HELD_OUT in files or HELD_OUT in kit_files:
         raise KitError("HELD_OUT_REFUSED", EXIT_HELD_OUT, f"{build_dir}/build.json names {HELD_OUT}: the launcher refuses a build made for the evaluator job",
                        {"build": str(build_dir)})
+    if report["frame_digest"] != frame.digest:
+        raise KitError("FRAME_CHANGED", EXIT_INVALID, "the frame is not the one the build was made with: build again",
+                       {"build_frame_digest": report["frame_digest"], "frame_digest": frame.digest})
+    if TRAINING_FILE in files or (TRAINING_FILE in kit_files and not frame.training_only):
+        raise KitError("TRAINING_BUILD_INVALID", EXIT_DATA, "training.csv belongs only in kit_files under a declared training policy")
+    if frame.training_only and TRAINING_FILE not in kit_files:
+        raise KitError("TRAINING_BUILD_MISSING", EXIT_DATA, "the framed training-only data is missing from the build report")
     training = None
-    for name, entry in {**report["files"], **report["kit_files"]}.items():
+    for name, entry in {**files, **kit_files}.items():
         path = build_dir / name
         size = entry.get("size_bytes") if isinstance(entry, dict) else None
         if name == TRAINING_FILE:
@@ -108,11 +116,6 @@ def _checked_build(build_dir: Path, frame: frames.Frame) -> tuple[dict, bytes | 
                        and _sha256(path) == _build_digest(entry))
         if not matches:
             raise KitError("BUILD_DIGEST_MISMATCH", EXIT_DATA, f"{name} is not the file the build wrote", {"file": str(path)})
-    if report["frame_digest"] != frame.digest:
-        raise KitError("FRAME_CHANGED", EXIT_INVALID, "the frame is not the one the build was made with: build again",
-                       {"build_frame_digest": report["frame_digest"], "frame_digest": frame.digest})
-    if frame.training_only and TRAINING_FILE not in report["kit_files"]:
-        raise KitError("TRAINING_BUILD_MISSING", EXIT_DATA, "the framed training-only data is missing from the build report")
     return report, training
 
 

@@ -51,8 +51,12 @@ def _contract(message: str, details: dict | None = None) -> KitError:
 
 
 def _invalid_training_artifact(path: Path) -> KitError:
-    return KitError("TRAINING_ARTIFACT_INVALID", EXIT_DATA, "the training build artifact must be a regular file",
+    return KitError("TRAINING_ARTIFACT_INVALID", EXIT_DATA, "the training build artifact must be a regular file with one filesystem link",
                     {"file": str(path)})
+
+
+def _plain_training_file(entry: os.stat_result) -> bool:
+    return stat.S_ISREG(entry.st_mode) and entry.st_nlink == 1
 
 
 def _training_file_status(path: Path) -> os.stat_result | None:
@@ -60,7 +64,7 @@ def _training_file_status(path: Path) -> os.stat_result | None:
         entry = path.lstat()
     except FileNotFoundError:
         return None
-    if not stat.S_ISREG(entry.st_mode):
+    if not _plain_training_file(entry):
         raise _invalid_training_artifact(path)
     return entry
 
@@ -77,7 +81,7 @@ def read_training_artifact(path: Path) -> bytes | None:
         raise _invalid_training_artifact(path) from None
     with os.fdopen(descriptor, "rb") as handle:
         actual = os.fstat(handle.fileno())
-        if not stat.S_ISREG(actual.st_mode) or not os.path.samestat(entry, actual):
+        if not _plain_training_file(actual) or not os.path.samestat(entry, actual):
             raise _invalid_training_artifact(path)
         return handle.read()
 
