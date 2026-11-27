@@ -7,6 +7,7 @@ from mlkit.baselines import fit_classifier, score_classifier
 
 FEATURES = ["recency_days", "frequency", "monetary"]
 CANDIDATES = [{}]
+DEV_DIAGNOSTICS = True
 
 
 def fit(train, params):

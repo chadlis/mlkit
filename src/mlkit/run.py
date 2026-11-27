@@ -339,14 +339,18 @@ def _load_pipeline(path: Path):
     return module
 
 
-def _pipeline_scores(module, params: dict, rows: list[dict], examples: list[tuple[dt.date, dict, int]], horizon: dt.timedelta) -> list:
+def _pipeline_scores(module, params: dict, rows: list[dict], examples: list[tuple[dt.date, dict, int]], horizon: dt.timedelta,
+                     *, fitted: dict | None = None) -> list:
     """Per as-of date, a fit on the Items whose labels have closed by that date, then the scores of that date's Items, given without labels."""
     scores = [None] * len(rows)
     for at in sorted({row["as_of"] for row in rows}):
         day = dt.date.fromisoformat(at)
         train = [{**row, "label": label} for row, label in _training_fold(examples, day, horizon)]
         indices = [index for index, row in enumerate(rows) if row["as_of"] == at]
+        training_dates = frozenset(row["as_of"] for row in train) if fitted is not None else None
         model = module.fit(train, params)
+        if fitted is not None:
+            fitted[at] = (model, training_dates)
         for index, value in zip(indices, module.score(model, [dict(rows[index]) for index in indices]), strict=True):
             scores[index] = value
     return scores
@@ -381,7 +385,8 @@ def _spent(workdir: Path, frame: frames.Frame) -> int:
                if line["status"] == "counted" and line["frame_digest"] == frame.digest)
 
 
-def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | None = None, null: bool = False) -> dict:
+def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | None = None, null: bool = False,
+           *, dev_diagnostics: bool = False) -> dict:
     """Runs the reference rule (`pipeline` None) or a pipeline, or, with `null`, either under a permuted target, and returns its registry line."""
     frame = frames.load(frame_path)
     run_id = f"r-{len(registry_lines(workdir)) + 1:04d}"
@@ -397,13 +402,18 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
         if blocking:
             raise KitError("STOP_OPEN", EXIT_OPEN_STOP, f"{', '.join(blocking)} open: a stop is resumed only by a HUMAN decision that cites it",
                            {"open_stops": blocking})
-        report, snapshots = _checked_build(build_dir, frame)
+        if dev_diagnostics and (frame.horizon <= dt.timedelta() or set(frame.dev).intersection(frame.held_out)):
+            raise KitError("DEV_DIAGNOSTICS_SCOPE", EXIT_INVALID, "diagnostics require strictly earlier fits and separate development windows")
+        report, snapshots = _checked_build(build_dir, frame, snapshot_files=dev_diagnostics)
         candidates = [None]
         names = ("recency_days",)
         if pipeline:
             candidates, names = _pipeline_declaration(pipeline)
             base["code_sha256"] = _sha256(pipeline)
             base["features"] = list(names)
+        if dev_diagnostics and (not pipeline or null or len(candidates) != 1 or not frame.exclude_untrainable_dates):
+            raise KitError("DEV_DIAGNOSTICS_UNAVAILABLE", EXIT_INVALID,
+                           "development diagnostics require the declared training policy and one counted classifier candidate")
         spent, planned = _spent(workdir, frame), 0 if null or not pipeline else len(candidates)
         if spent + planned > frame.exploration_comparisons:
             raise KitError("BUDGET_EXCEEDED", EXIT_BUDGET,
@@ -411,7 +421,7 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
                            {"comparisons_spent": spent, "candidates_planned": planned, "comparisons_allowed": frame.exploration_comparisons})
         features.require_registered(workdir, names)
         ratio = features.threshold(frame)
-        dev, dev_labels = _panel(build_dir, names, frame.dev)
+        dev, dev_labels = _panel(build_dir, names, frame.dev, snapshots if dev_diagnostics else None)
         training_only, training_labels = _training_only(snapshots.get(TRAINING_FILE), names, frame.training_only)
         pool, pool_labels = dev + training_only, dev_labels + training_labels
         examples = _training_examples(pool, pool_labels)
@@ -436,6 +446,8 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
             if not isinstance(actual_names, (list, tuple)) or tuple(actual_names) != names:
                 raise KitError("FEATURES_CHANGED", EXIT_FEATURE, "the imported feature declaration differs from the screened declaration",
                                {"pipeline": str(pipeline)})
+            if dev_diagnostics and getattr(module, "DEV_DIAGNOSTICS", False) is not True:
+                raise KitError("DEV_DIAGNOSTICS_UNAVAILABLE", EXIT_INVALID, "this pipeline does not declare support for development diagnostics")
     except KitError as error:
         _append(workdir, {**base, "status": "refused", "code": error.code, "message": error.message, **error.details})
         raise
@@ -449,9 +461,11 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
         permuted = _permuted(pool, pool_labels)
         examples = _training_examples(pool, permuted)
         labels = [permuted[index] for index in kept_indices]
+    fitted = {} if dev_diagnostics else None
     tried = []
     for params in candidates:
-        scores = [-row["recency_days"] for row in rows] if params is None else _pipeline_scores(module, params, rows, examples, frame.horizon)
+        scores = ([-row["recency_days"] for row in rows] if params is None
+                  else _pipeline_scores(module, params, rows, examples, frame.horizon, fitted=fitted))
         tried.append((params, scores, _metric(frame, rows, labels, scores)))
     shared = {"kit_commit": kit_commit(), "dataset_sha256": _build_digest(report["files"]["items.csv"])}
     if null:
@@ -473,6 +487,11 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
     _append(workdir, line)
     if fired:
         raise KitError(code, EXIT_STOP, message, {"run_id": run_id, "stop": line["stop"], "rules": [rule for rule, _, _ in fired]})
+    if fitted is not None:
+        from mlkit import diagnostics
+
+        path = diagnostics.write(workdir, run_id, frame, names, rows, labels, fitted)
+        return {**line, "dev_diagnostics": str(path)}
     return line
 
 

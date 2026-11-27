@@ -150,6 +150,10 @@ For every evaluation date, the launcher selects only rows whose label window has
 
 The three baseline examples call `skrub.tabular_pipeline` with an explicit classifier for each counted fit. The dummy classifier learns the training prior. Logistic regression uses its declared iteration cap. Histogram gradient boosting disables its inner validation split with `early_stopping=False`, with its capacity and seed declared in its lone candidate. The existing recency reference stays available.
 
+### Development diagnostics
+
+With `--dev-diagnostics`, a run that keeps one declared classifier candidate can report on the exact fitted model and scored development Items of each date. The launcher checks each diagnostic date against the framed dev window and the fit's actual input dates before scikit-learn inspects the model. It stores aggregate permutation importance in the ranking Metric, partial dependence and calibration-curve points in `experiments/diagnostics/<run_id>.json`. A date with no positive References has no permutation-importance value. The report is descriptive and the candidate's probabilities and comparisons retain their original values.
+
 An acknowledgement is a complete `kit-decision/1` line marked `HUMAN`, with the person's words, question "Acknowledge leakage screen for FEATURE in frame FRAME_DIGEST and build BUILD_DIGEST?" and option `acknowledge`. The screen uses the same dev inputs the launcher will score. Its raw-feature ranking can flag a suspicious association for review, with the existing null check still exercised when the run proceeds.
 
 ## 7. Driving the kit
