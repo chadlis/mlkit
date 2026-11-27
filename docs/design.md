@@ -154,6 +154,8 @@ The three baseline examples call `skrub.tabular_pipeline` with an explicit class
 
 With `--dev-diagnostics`, a run that keeps one declared classifier candidate can report on the exact fitted model and scored development Items of each date. The launcher checks each diagnostic date against the framed dev window and the fit's actual input dates before scikit-learn inspects the model. It stores aggregate permutation importance in the ranking Metric, partial dependence and calibration-curve points in `experiments/diagnostics/<run_id>.json`. A date with no positive References has no permutation-importance value. The report is descriptive and the candidate's probabilities and comparisons retain their original values.
 
+The report requires the fitted positive-class probabilities to match the counted scores on every date. A mismatch leaves the counted run available and reports its ID with `DEV_DIAGNOSTICS_SCORE_MISMATCH`.
+
 An acknowledgement is a complete `kit-decision/1` line marked `HUMAN`, with the person's words, question "Acknowledge leakage screen for FEATURE in frame FRAME_DIGEST and build BUILD_DIGEST?" and option `acknowledge`. The screen uses the same dev inputs the launcher will score. Its raw-feature ranking can flag a suspicious association for review, with the existing null check still exercised when the run proceeds.
 
 ## 7. Driving the kit

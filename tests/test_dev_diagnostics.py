@@ -56,6 +56,16 @@ def test_opt_in_diagnostics_reuse_a_single_counted_baseline_fit_per_dev_date(dev
     assert entry["candidates_compared"] == 1 and entry["status"] == "counted"
 
 
+@pytest.mark.parametrize("example", ["logistic.py", "hist_gradient_boosting.py"])
+def test_other_shipped_baseline_probabilities_align_with_their_counted_scores(tmp_path, example):
+    twin = training_twin(tmp_path, negative_history=True, dev_positives=False)
+    assert build(twin)[0] == 0
+    code, printed = run(twin, "--pipeline", ROOT / "examples" / example, "--dev-diagnostics")
+    assert code == 0, printed
+    report = json.loads(Path(printed["details"]["dev_diagnostics"]).read_text(encoding="utf-8"))
+    assert [window["as_of"] for window in report["windows"]] == ["2011-01-01", "2011-02-01"]
+
+
 def test_default_pipeline_never_imports_or_runs_diagnostics(dev_twin, monkeypatch):
     saved = builtins.__import__
 
@@ -67,6 +77,34 @@ def test_default_pipeline_never_imports_or_runs_diagnostics(dev_twin, monkeypatc
     code, document = run(dev_twin, "--pipeline", DUMMY)
     assert code == 0, document
     assert "dev_diagnostics" not in document["details"]
+    assert not (dev_twin["root"] / "experiments" / "diagnostics").exists()
+
+
+def test_late_score_mismatch_refuses_before_any_diagnostic_and_keeps_the_counted_run(dev_twin, monkeypatch):
+    import sklearn.calibration
+    import sklearn.inspection
+
+    pipeline = dev_twin["root"] / "inverted.py"
+    source = DUMMY.read_text(encoding="utf-8")
+    call = "    return score_classifier(model, rows, FEATURES)"
+    assert source.count(call) == 1
+    pipeline.write_text(source.replace(call, """\
+    probability = score_classifier(model, rows, FEATURES)
+    if rows[0]["as_of"] == "2011-04-01":
+        return [1.0 - value for value in probability]
+    return probability"""), encoding="utf-8")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("a diagnostic ran before the scores of all windows were checked")
+
+    monkeypatch.setattr(sklearn.calibration, "calibration_curve", unexpected)
+    monkeypatch.setattr(sklearn.inspection, "permutation_importance", unexpected)
+    monkeypatch.setattr(sklearn.inspection, "partial_dependence", unexpected)
+    code, printed = run(dev_twin, "--pipeline", pipeline, "--dev-diagnostics")
+    assert (code, printed["code"], printed["details"]) == (2, "DEV_DIAGNOSTICS_SCORE_MISMATCH", {"run_id": "r-0001"})
+    [entry] = launcher.registry_lines(dev_twin["root"])
+    assert entry["status"] == "counted" and entry["candidates_compared"] == 1
+    assert (dev_twin["root"] / entry["preds"]).is_file()
     assert not (dev_twin["root"] / "experiments" / "diagnostics").exists()
 
 

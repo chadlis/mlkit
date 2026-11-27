@@ -490,7 +490,7 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
     if fitted is not None:
         from mlkit import diagnostics
 
-        path = diagnostics.write(workdir, run_id, frame, names, rows, labels, fitted)
+        path = diagnostics.write(workdir, run_id, frame, names, rows, labels, scores, fitted)
         return {**line, "dev_diagnostics": str(path)}
     return line
 

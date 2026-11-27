@@ -5,18 +5,20 @@ from collections import defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from pandas import DataFrame
+
 from mlkit.errors import EXIT_INVALID, KitError
 from mlkit.frame import Frame
 from mlkit.run import recall_at_top
 
 
-def _scoped_windows(frame: Frame, rows: list[dict], labels: list[int], fitted: dict) -> dict:
+def _scoped_windows(frame: Frame, rows: list[dict], labels: list[int], scores: list[float], fitted: dict) -> dict:
     protected = set(frame.held_out)
     dev = {day.isoformat(): day for day in frame.dev if day not in protected}
     training = {day.isoformat(): day for day in (*frame.training_only, *frame.dev) if day not in protected}
     grouped = defaultdict(list)
-    for row, label in zip(rows, labels, strict=True):
-        grouped[row["as_of"]].append((row, label))
+    for row, label, score in zip(rows, labels, scores, strict=True):
+        grouped[row["as_of"]].append((row, label, score))
     if not grouped or grouped.keys() != fitted.keys() or any(day not in dev for day in grouped):
         raise KitError("DEV_DIAGNOSTICS_SCOPE", EXIT_INVALID, "diagnostics require the scored development windows")
     for as_of, (_, dates) in fitted.items():
@@ -33,15 +35,25 @@ def _positive_probabilities(model, data) -> list[float]:
     return predict(data)[:, 1].tolist()
 
 
-def _window(model, as_of: str, entries: list[tuple[dict, int]], names: tuple[str, ...], fraction: float) -> dict:
-    from pandas import DataFrame
+def _checked_predictions(model, entries: list[tuple[dict, int, float]],
+                         names: tuple[str, ...], run_id: str) -> tuple[DataFrame, list[float]]:
+    table = DataFrame([row for row, _, _ in entries], columns=list(names))
+    counted_scores = [score for _, _, score in entries]
+    if _positive_probabilities(model, table) != counted_scores:
+        raise KitError("DEV_DIAGNOSTICS_SCORE_MISMATCH", EXIT_INVALID,
+                       "diagnostics require the counted scores to match the fitted positive-class probabilities",
+                       {"run_id": run_id})
+    return table, counted_scores
+
+
+def _window(model, as_of: str, entries: list[tuple[dict, int, float]], checked: tuple[DataFrame, list[float]],
+            names: tuple[str, ...], fraction: float) -> dict:
     from sklearn.calibration import calibration_curve
     from sklearn.inspection import partial_dependence, permutation_importance
 
-    table = DataFrame([row for row, _ in entries], columns=list(names))
-    labels = [label for _, label in entries]
-    item_ids = [row["item_id"] for row, _ in entries]
-    probability = _positive_probabilities(model, table)
+    table, probability = checked
+    labels = [label for _, label, _ in entries]
+    item_ids = [row["item_id"] for row, _, _ in entries]
 
     def recall(estimator, values, outcomes):
         scores = _positive_probabilities(estimator, values)
@@ -68,11 +80,13 @@ def _window(model, as_of: str, entries: list[tuple[dict, int]], names: tuple[str
             "calibration": {"mean_probability": predicted.tolist(), "observed_positive_fraction": observed.tolist()}}
 
 
-def write(workdir: Path, run_id: str, frame: Frame, names: tuple[str, ...], rows: list[dict], labels: list[int], fitted: dict) -> Path:
-    grouped = _scoped_windows(frame, rows, labels, fitted)
+def write(workdir: Path, run_id: str, frame: Frame, names: tuple[str, ...], rows: list[dict], labels: list[int],
+          scores: list[float], fitted: dict) -> Path:
+    grouped = _scoped_windows(frame, rows, labels, scores, fitted)
     path = workdir / "experiments" / "diagnostics" / f"{run_id}.json"
     try:
-        windows = [_window(fitted[day][0], day, grouped[day], names, frame.fraction) for day in sorted(grouped)]
+        checked = {day: _checked_predictions(fitted[day][0], entries, names, run_id) for day, entries in grouped.items()}
+        windows = [_window(fitted[day][0], day, grouped[day], checked[day], names, frame.fraction) for day in sorted(grouped)]
         report = {"schema_version": "mlkit-dev-diagnostics/1", "run_id": run_id, "frame_digest": frame.digest, "windows": windows}
         path.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=path.parent) as folder:
