@@ -1,4 +1,4 @@
-"""The gate (`questions.yaml`, `answers.yaml`, `mlkit gate`): it counts only answers whose decision line is `HUMAN`. Offline; no model call.
+"""The gate (`questions.yaml`, `answers.yaml`, `mlkit gate`): it counts owner answers with a valid `HUMAN` or `RELAYED` line. Offline; no model call.
 
 The questions here are the test's, and the words file is written for the test and is no person's words."""
 
@@ -113,13 +113,29 @@ def test_the_committed_gate_holds_nine_blocking_questions_and_only_target_and_ev
     assert [question["id"] for question in target["questions"]] == ["target-label", "leakage-ratio"]
     assert {phase["phase"]: phase.get("opens", []) for phase in phases} == {
         "framing": [], "data": [], "target": ["run", "export"], "modelling": [], "evaluation": ["evaluate"]}
-    assert yaml.safe_load((ROOT / "answers.yaml").read_text(encoding="utf-8")) == {"answers": []}
+def test_the_committed_development_answers_open_run_and_export_only():
+    from mlkit.gate import state
+
+    metadata = state(ROOT / "questions.yaml", ROOT / "answers.yaml", ROOT)
+    assert metadata["open"] == ["run", "export"]
+    assert metadata["phase"] == "modelling"
+    assert metadata["blocking"] == ["modelling-budget-and-stops"]
+    assert [item["question"] for item in metadata["answers"]] == [
+        "framing-task", "framing-metric", "data-cleaning", "target-label", "leakage-ratio",
+    ]
+    log = {line["id"]: line for line in decisions.lines(ROOT)}
+    for answer in metadata["answers"]:
+        assert answer["counted"] is True
+        decision = log[answer["decision"]]
+        assert decision["mark"] == "RELAYED"
+        assert decision["source"] == "https://github.com/chadlis/hypotrail/issues/75#issuecomment-7223332432"
+        assert decision["rule"] == "owner-relayed@1"
 
 
-def test_at_the_committed_closed_gate_run_and_export_exit_7_and_fetch_build_gate_and_decide_do_not(tmp_path):
+def test_when_development_answers_are_missing_run_and_export_exit_7_and_fetch_build_gate_and_decide_do_not(tmp_path):
     twin = make_twin(tmp_path)
-    for name in ("questions.yaml", "answers.yaml"):
-        shutil.copy(ROOT / name, tmp_path / name)
+    shutil.copy(ROOT / "questions.yaml", tmp_path / "questions.yaml")
+    (tmp_path / "answers.yaml").write_text("answers: []\n", encoding="utf-8")
     assert build(twin)[0] == 0
     code, printed = run(twin, "--reference")
     assert (code, printed["code"], printed["details"].get("phase")) == (7, "GATE_BLOCKED", "framing")

@@ -41,8 +41,8 @@ jobs:
           fi
 
   # The gate is its own job. While a blocking question of questions.yaml awaits an owner answer, `mlkit gate` exits 7: the job stays
-  # green and shows a "blocked" warning, and the e2e job skips the tests that need a run. Any other refusal of the gate fails the job.
-  # No test answers a question and nothing bypasses the gate; test_gate_on_the_twin.py proves that run exits 7 there.
+  # green and shows a "blocked" warning. The e2e job checks whether run and export are open before it skips their tests.
+  # The closed-gate test uses a separate clone without answers. Other refusals of mlkit gate fail the job.
   gate:
     runs-on: ubuntu-latest
     steps:

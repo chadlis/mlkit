@@ -1,3 +1,13 @@
 # The answers to questions.yaml: each names its question and a line of decisions/log.jsonl. A HUMAN or valid RELAYED line
 # that answers the question's exact text counts.
-answers: []
+answers:
+- question: framing-task
+  decision: K-0006
+- question: framing-metric
+  decision: K-0007
+- question: data-cleaning
+  decision: K-0008
+- question: target-label
+  decision: K-0009
+- question: leakage-ratio
+  decision: K-0010
