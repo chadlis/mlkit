@@ -12,6 +12,8 @@ windows:
   held_out: {first: 2011-06-01, last: 2011-09-01}
 # Recall among the top 10 % of scores per date, averaged over dates; the ranking Track fixes it in M0.
 metric: {name: recall_at_top_fraction, fraction: 0.1, per: as_of, aggregate: mean}
+# Owner decision D-217, https://github.com/chadlis/hypotrail/issues/75#issuecomment-7223332432.
+leakage: {ratio_to_ceiling: 0.95}
 # Candidate comparisons allowed on the dev windows, evaluator readings of the held-out dates, and the compute ceiling.
 budget: {held_out_readings: 1, exploration_comparisons: 10, compute: {wall_seconds: 600, runs_per_cycle: 3}}
 # The stop thresholds (docs/design.md, section 6), a PROXY decision under D-166 (K-0002 in decisions/log.jsonl): a counted run stops

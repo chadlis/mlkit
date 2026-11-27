@@ -268,7 +268,10 @@ def _metric(frame: frames.Frame, rows: list[dict], labels: list[int], scores: li
 
 
 def _screen_features(workdir: Path, frame: frames.Frame, rows: list[dict], labels: list[int],
-                     names: tuple[str, ...], limit: float, build_digest: str) -> None:
+                     names: tuple[str, ...], ratio: float, build_digest: str) -> None:
+    if not names or not any(labels):
+        return
+    ceiling_value = ceiling(((row["as_of"], label) for row, label in zip(rows, labels, strict=True)), frame.fraction)
     acknowledged = features.acknowledgements(workdir, frame.digest, build_digest)
     for name in names:
         recalls = (
@@ -279,7 +282,7 @@ def _screen_features(workdir: Path, frame: frames.Frame, rows: list[dict], label
             for direction in (-1, 1)
         )
         recall = max((value for value in recalls if value is not None), default=None)
-        if recall is not None and recall > limit and name not in acknowledged:
+        if too_good(recall, ceiling_value, ratio) and name not in acknowledged:
             features.refuse_leakage(name, frame.digest, build_digest)
 
 
@@ -317,9 +320,9 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
                            f"{spent} of {frame.exploration_comparisons} comparisons are spent and this run would compare {planned}",
                            {"comparisons_spent": spent, "candidates_planned": planned, "comparisons_allowed": frame.exploration_comparisons})
         features.require_registered(workdir, names)
-        limit = features.threshold(frame)
+        ratio = features.threshold(frame)
         rows, labels = _panel(build_dir, names)
-        _screen_features(workdir, frame, rows, labels, names, limit, frames.digest_of(report))
+        _screen_features(workdir, frame, rows, labels, names, ratio, frames.digest_of(report))
         if pipeline:
             module = _load_pipeline(pipeline)
             actual_names = getattr(module, "FEATURES", features.BUILD_FEATURES)
