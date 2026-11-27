@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,8 +23,6 @@ def data_report(twin):
 
 @pytest.mark.parametrize("horizon", [0, 30])
 def test_the_data_report_gets_the_one_mature_training_fold_without_ids_or_current_evaluation(tmp_path, monkeypatch, horizon):
-    import sys
-
     twin = training_twin(tmp_path, negative_history=True)
     definition = twin["frame"].read_text(encoding="utf-8")
     twin["frame"].write_text(definition.replace("horizon_days: 30", f"horizon_days: {horizon}"), encoding="utf-8")
@@ -51,6 +50,24 @@ def test_the_data_report_gets_the_one_mature_training_fold_without_ids_or_curren
     assert path.read_text(encoding="utf-8").startswith("<!doctype html>")
     ignored = subprocess.run(["git", "check-ignore", "experiments/training-table.html"], cwd=ROOT, capture_output=True, check=True)
     assert ignored.stdout.decode().strip() == "experiments/training-table.html"
+
+
+def test_data_report_excludes_a_date_declared_both_dev_and_held_out(tmp_path, monkeypatch):
+    twin = training_twin(tmp_path, negative_history=True)
+    frame = twin["frame"]
+    definition = frame.read_text(encoding="utf-8").replace("horizon_days: 30", "horizon_days: -31")
+    frame.write_text(definition.replace("2011-04-01, last: 2011-04-01", "2011-01-01, last: 2011-01-01"), encoding="utf-8")
+    assert build(twin)[0] == 0
+    seen = []
+
+    def recording_report(table):
+        seen.append(set(table["as_of"]))
+        return SimpleNamespace(html=lambda: "<html><title>Training fold</title></html>")
+
+    monkeypatch.setitem(sys.modules, "skrub", SimpleNamespace(TableReport=recording_report))
+    code, document = data_report(twin)
+    assert code == 0, document
+    assert seen == [{"2010-10-01", "2010-11-01"}]
 
 
 def test_real_table_report_writes_one_standalone_html_artifact(tmp_path):

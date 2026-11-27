@@ -70,5 +70,10 @@ def test_runtime_avoids_rejected_imports_and_forbidden_apis():
                     forbidden |= {alias.name for alias in node.names} & guarded_apis
                 elif isinstance(node, ast.Attribute) and node.attr in guarded_apis:
                     forbidden = {node.attr}
+                elif isinstance(node, ast.Call) and len(node.args) >= 2:
+                    target, member = node.func, node.args[1]
+                    lookup = getattr(target, "id", None) == "getattr" or getattr(target, "attr", None) == "getattr"
+                    if lookup and isinstance(member, ast.Constant) and isinstance(member.value, str):
+                        forbidden = {member.value} & UNPROVEN_TEMPORAL_JOIN_APIS
                 violations.extend((str(path.relative_to(ROOT)), node.lineno, name) for name in sorted(forbidden))
     assert not violations, "\n".join(f"{path}:{line}: {name}" for path, line, name in violations)
