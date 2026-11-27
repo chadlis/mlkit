@@ -32,8 +32,14 @@ def _run(args) -> dict:
         raise KitError("USAGE", EXIT_INVALID, "a run takes exactly one of --reference or --pipeline PATH, with --null as a modifier")
     line = run.launch(args.frame, args.build, args.workdir, args.pipeline, args.null)
     said = f"null run {'at chance' if line['null']['passed'] else 'outside chance'}" if args.null else "counted"
-    return {"message": f"{line['run_id']} {said}: {line['metric']['name']} {line['metric']['value']}",
-            "run_id": line["run_id"], "metric": line["metric"], **({"null": line["null"]} if args.null else {})}
+    details = {"run_id": line["run_id"], "metric": line["metric"], "message": f"{line['run_id']} {said}: {line['metric']['name']} {line['metric']['value']}"}
+    if args.null:
+        details["null"] = line["null"]
+    if "excluded_untrainable_dates" in line:
+        count = line["excluded_untrainable_dates"]
+        details["excluded_untrainable_dates"] = count
+        details["message"] += f". Excluded untrainable dates: {count}"
+    return details
 
 
 def _export(args) -> dict:

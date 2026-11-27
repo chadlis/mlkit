@@ -21,6 +21,7 @@ from pathlib import Path
 
 from mlkit import frame as frames
 from mlkit import features, gate, stops
+from mlkit.build import TRAINING_FILE
 from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_FEATURE, EXIT_HELD_OUT, EXIT_INVALID, EXIT_OPEN_STOP, EXIT_STOP, KitError
 
 PREDS_COLUMNS = ["entity_id", "as_of", "window", "mature", "label", "score"]
@@ -89,7 +90,7 @@ def _checked_build(build_dir: Path, frame: frames.Frame) -> dict:
         report = json.loads((build_dir / "build.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise KitError("BUILD_MISSING", EXIT_DATA, f"no build.json in {build_dir}: run mlkit build first", {"build": str(build_dir)}) from None
-    if HELD_OUT in report["files"]:
+    if HELD_OUT in report["files"] or HELD_OUT in report["kit_files"]:
         raise KitError("HELD_OUT_REFUSED", EXIT_HELD_OUT, f"{build_dir}/build.json names {HELD_OUT}: the launcher refuses a build made for the evaluator job",
                        {"build": str(build_dir)})
     for name, entry in {**report["files"], **report["kit_files"]}.items():
@@ -104,6 +105,8 @@ def _checked_build(build_dir: Path, frame: frames.Frame) -> dict:
     if report["frame_digest"] != frame.digest:
         raise KitError("FRAME_CHANGED", EXIT_INVALID, "the frame is not the one the build was made with: build again",
                        {"build_frame_digest": report["frame_digest"], "frame_digest": frame.digest})
+    if frame.training_only and TRAINING_FILE not in report["kit_files"]:
+        raise KitError("TRAINING_BUILD_MISSING", EXIT_DATA, "the framed training-only data is missing from the build report")
     return report
 
 
@@ -139,7 +142,7 @@ def chance_band(rows, fraction: float) -> tuple[float, float, float]:
     return mean, mean - half, mean + half
 
 
-def ceiling(rows, fraction: float) -> float:
+def ceiling(rows, fraction: float) -> float | None:
     """The mean, over the dates that hold a positive, of the best recall the top `fraction` can reach: min(1, k/P) for binary labels.
 
     `rows` holds (as_of, label)."""
@@ -152,12 +155,12 @@ def ceiling(rows, fraction: float) -> float:
         if total:
             top = math.ceil(Fraction(str(fraction)) * len(labels))
             bests.append(sum(sorted(labels, reverse=True)[:top]) / total)
-    return sum(bests) / len(bests)
+    return sum(bests) / len(bests) if bests else None
 
 
-def too_good(value: float | None, ceiling_value: float, threshold: float) -> bool:
+def too_good(value: float | None, ceiling_value: float | None, threshold: float) -> bool:
     """The rule `too-good@1`: the mean recall reaches `threshold` of the mean ceiling."""
-    return value is not None and value >= threshold * ceiling_value
+    return value is not None and ceiling_value is not None and value >= threshold * ceiling_value
 
 
 def stagnates(values: list[float], runs: int, gain: float) -> bool:
@@ -176,29 +179,68 @@ def trainable(earlier: dt.date, at: dt.date, horizon: dt.timedelta) -> bool:
     return earlier + horizon <= at
 
 
-def _panel(build_dir: Path, names: tuple[str, ...]) -> tuple[list[dict], list[int]]:
-    """The mature dev Items with their features, in the order of `items.csv`, and their labels apart."""
-    items = [item for item in _table(build_dir / "items.csv") if item["partition"] == "dev" and item["mature"] == "true"]
+def _feature_row(item: dict, feature: dict, names: tuple[str, ...]) -> dict:
+    try:
+        values = {name: int(feature[name]) if name in ("recency_days", "frequency") else float(feature[name]) for name in names}
+        if not all(math.isfinite(value) for value in values.values()):
+            raise ValueError
+    except (ValueError, TypeError, OverflowError):
+        raise KitError("FEATURE_VALUE_INVALID", EXIT_FEATURE, "selected features must hold usable finite numbers") from None
+    return {**{key: item[key] for key in ("item_id", "entity_id", "as_of")}, **values}
+
+
+def _check_columns(fieldnames, names: tuple[str, ...]) -> None:
+    missing = sorted(set(names) - set(fieldnames or ()))
+    if missing:
+        raise KitError("FEATURE_NOT_IN_BUILD", EXIT_FEATURE, "the build lacks the declared features", {"features": missing})
+
+
+def _panel(build_dir: Path, names: tuple[str, ...], dev: tuple[dt.date, ...]) -> tuple[list[dict], list[int]]:
+    """The mature Items at eligible dev dates with features and labels in the order of `items.csv`."""
+    dates = {day.isoformat() for day in dev}
+    items = [item for item in _table(build_dir / "items.csv")
+             if item["partition"] == "dev" and item["mature"] == "true" and item["as_of"] in dates]
     item_ids = {item["item_id"] for item in items}
     path = build_dir / "features.csv"
     with path.open(encoding="utf-8", newline="") as stream:
         reader = csv.DictReader(stream)
-        missing = sorted(set(names) - set(reader.fieldnames or ()))
-        if missing:
-            raise KitError("FEATURE_NOT_IN_BUILD", EXIT_FEATURE, "the build lacks the declared features", {"features": missing})
+        _check_columns(reader.fieldnames, names)
         by_item = {row["item_id"]: row for row in reader if row["item_id"] in item_ids}
-    labels = {row["item_id"]: int(row["label"]) for row in _table(build_dir / "references-dev.csv")}
-    rows = []
-    for item in items:
-        feature = by_item[item["item_id"]]
-        try:
-            values = {name: int(feature[name]) if name in ("recency_days", "frequency") else float(feature[name]) for name in names}
-            if not all(math.isfinite(value) for value in values.values()):
-                raise ValueError
-        except (ValueError, TypeError, OverflowError):
-            raise KitError("FEATURE_VALUE_INVALID", EXIT_FEATURE, "selected dev features must hold usable finite numbers") from None
-        rows.append({"item_id": item["item_id"], "entity_id": item["entity_id"], "as_of": item["as_of"], **values})
+    labels = {row["item_id"]: int(row["label"]) for row in _table(build_dir / "references-dev.csv") if row["item_id"] in item_ids}
+    rows = [_feature_row(item, by_item[item["item_id"]], names) for item in items]
     return rows, [labels[row["item_id"]] for row in rows]
+
+
+def _training_only(build_dir: Path, names: tuple[str, ...], dates: tuple[dt.date, ...]) -> tuple[list[dict], list[int]]:
+    if not dates:
+        return [], []
+    allowed = {day.isoformat() for day in dates}
+    rows, labels = [], []
+    with (build_dir / TRAINING_FILE).open(encoding="utf-8", newline="") as stream:
+        reader = csv.DictReader(stream)
+        _check_columns(reader.fieldnames, names)
+        for item in reader:
+            label = item.get("label")
+            if (item.get("as_of") not in allowed or item.get("item_id") != f"{item.get('entity_id')}@{item.get('as_of')}"
+                    or label not in {"0", "1"}):
+                raise KitError("TRAINING_BUILD_INVALID", EXIT_DATA, "the build contains a row outside the declared training-only panel")
+            rows.append(_feature_row(item, item, names))
+            labels.append(int(label))
+    return rows, labels
+
+
+def _training_examples(rows: list[dict], labels: list[int]) -> list[tuple[dt.date, dict, int]]:
+    return [(dt.date.fromisoformat(row["as_of"]), row, label) for row, label in zip(rows, labels, strict=True)]
+
+
+def _training_fold(examples: list[tuple[dt.date, dict, int]], at: dt.date, horizon: dt.timedelta):
+    return ((row, label) for earlier, row, label in examples if trainable(earlier, at, horizon))
+
+
+def _untrainable_dates(frame: frames.Frame, examples: list[tuple[dt.date, dict, int]]) -> set[str]:
+    if not frame.exclude_untrainable_dates:
+        return set()
+    return {at.isoformat() for at in frame.dev if {label for _, label in _training_fold(examples, at, frame.horizon)} != {0, 1}}
 
 
 def _permuted(rows: list[dict], labels: list[int]) -> list[int]:
@@ -249,12 +291,12 @@ def _load_pipeline(path: Path):
     return module
 
 
-def _pipeline_scores(module, params: dict, rows: list[dict], labels: list[int], horizon: dt.timedelta) -> list:
+def _pipeline_scores(module, params: dict, rows: list[dict], examples: list[tuple[dt.date, dict, int]], horizon: dt.timedelta) -> list:
     """Per as-of date, a fit on the Items whose labels have closed by that date, then the scores of that date's Items, given without labels."""
     scores = [None] * len(rows)
     for at in sorted({row["as_of"] for row in rows}):
         day = dt.date.fromisoformat(at)
-        train = [{**row, "label": label} for row, label in zip(rows, labels) if trainable(dt.date.fromisoformat(row["as_of"]), day, horizon)]
+        train = [{**row, "label": label} for row, label in _training_fold(examples, day, horizon)]
         indices = [index for index, row in enumerate(rows) if row["as_of"] == at]
         model = module.fit(train, params)
         for index, value in zip(indices, module.score(model, [dict(rows[index]) for index in indices]), strict=True):
@@ -321,7 +363,20 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
                            {"comparisons_spent": spent, "candidates_planned": planned, "comparisons_allowed": frame.exploration_comparisons})
         features.require_registered(workdir, names)
         ratio = features.threshold(frame)
-        rows, labels = _panel(build_dir, names)
+        dev, dev_labels = _panel(build_dir, names, frame.dev)
+        training_only, training_labels = _training_only(build_dir, names, frame.training_only)
+        pool, pool_labels = dev + training_only, dev_labels + training_labels
+        examples = _training_examples(pool, pool_labels)
+        excluded = _untrainable_dates(frame, examples)
+        kept_indices = [index for index, item in enumerate(dev) if item["as_of"] not in excluded]
+        rows, labels = [dev[index] for index in kept_indices], [dev_labels[index] for index in kept_indices]
+        if frame.exclude_untrainable_dates:
+            base["excluded_untrainable_dates"] = len(excluded)
+            if not rows:
+                raise KitError("NO_TRAINABLE_DEV_DATES", EXIT_INVALID, "the framed training rule leaves no dev Items to score",
+                               {"excluded_untrainable_dates": len(excluded)})
+        if null and not any(labels):
+            raise KitError("NULL_METRIC_UNDEFINED", EXIT_INVALID, "the scored dev dates contain no positive label for the null metric")
         _screen_features(workdir, frame, rows, labels, names, ratio, frames.digest_of(report))
         if pipeline:
             module = _load_pipeline(pipeline)
@@ -339,10 +394,12 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
                           "candidates_declared": len(candidates)})
         raise KitError("CANDIDATES_CHANGED", EXIT_STOP, message, {"run_id": run_id, "stop": stop_id})
     if null:
-        labels = _permuted(rows, labels)
+        permuted = _permuted(pool, pool_labels)
+        examples = _training_examples(pool, permuted)
+        labels = [permuted[index] for index in kept_indices]
     tried = []
     for params in candidates:
-        scores = [-row["recency_days"] for row in rows] if params is None else _pipeline_scores(module, params, rows, labels, frame.horizon)
+        scores = [-row["recency_days"] for row in rows] if params is None else _pipeline_scores(module, params, rows, examples, frame.horizon)
         tried.append((params, scores, _metric(frame, rows, labels, scores)))
     shared = {"kit_commit": kit_commit(), "dataset_sha256": _build_digest(report["files"]["items.csv"])}
     if null:

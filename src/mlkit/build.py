@@ -11,7 +11,7 @@ import datetime as dt
 import hashlib
 import json
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from mlkit import fetch, xlsx
@@ -32,6 +32,8 @@ RULES = [
 ITEM_COLUMNS = ["item_id", "entity_id", "as_of", "partition", "mature"]
 FEATURE_COLUMNS = ["item_id", "recency_days", "frequency", "monetary"]
 REFERENCE_COLUMNS = ["item_id", "label"]
+TRAINING_FILE = "training.csv"
+TRAINING_COLUMNS = [*ITEM_COLUMNS[:3], *FEATURE_COLUMNS[1:], "label"]
 
 
 @dataclass
@@ -155,6 +157,17 @@ def _write_csv(path: Path, header: list[str], rows: list) -> dict:
     return {"sha256": hashlib.sha256(content).hexdigest(), "size_bytes": len(content)}
 
 
+def _write_training(out: Path, purchases: dict[str, Purchases], frame: Frame) -> dict:
+    """Apply the same panel construction to the training-only dates and keep the result in a kit-only file."""
+    training_frame = replace(frame, as_of=frame.training_only, dev=frame.training_only)
+    items, features, references = panel(purchases, training_frame, held_out=False)
+    rows = [
+        [*item[:3], *feature[1:], label]
+        for item, feature, (_, label) in zip(items, features, references["dev"], strict=True)
+    ]
+    return _write_csv(out / TRAINING_FILE, TRAINING_COLUMNS, rows)
+
+
 def build(lock_path: Path, data_dir: Path, frame: Frame, out: Path, held_out: bool = False) -> dict:
     """Writes `items.csv`, `features.csv`, `references-dev.csv` (and `references-held_out.csv` with `held_out`) and `build.json`."""
     source = fetch.read_lock(lock_path)
@@ -171,6 +184,8 @@ def build(lock_path: Path, data_dir: Path, frame: Frame, out: Path, held_out: bo
     if held_out:
         files["references-held_out.csv"] = _write_csv(out / "references-held_out.csv", REFERENCE_COLUMNS, references["held_out"])
     kit_files = {"features.csv": _write_csv(out / "features.csv", FEATURE_COLUMNS, feature_rows)}
+    if frame.training_only:
+        kit_files[TRAINING_FILE] = _write_training(out, purchases, frame)
     by_date = defaultdict(list)
     for item_id, label in references["dev"]:
         by_date[item_id.split("@")[1]].append(label)

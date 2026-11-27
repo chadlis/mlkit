@@ -140,6 +140,12 @@ The frame's owner fixed `leakage.ratio_to_ceiling` at 0.95. The gate requires th
 
 For each selected feature, the launcher ranks mature dev Items by that feature alone in both directions and takes the larger mean recall. Ranking the raw values requires no fit. The screen uses the original dev labels even with `--null`. A recall that reaches the configured ratio of the mean ceiling results in `FEATURE_LEAKAGE_REFUSED` before reference scoring or pipeline import, unless a written acknowledgement covers the feature, frame digest and canonical build-report digest.
 
+### Training and evaluation dates
+
+[D-231](https://github.com/chadlis/hypotrail/issues/75#issuecomment-7225276774) adds 2010-01-01, 2010-02-01 and 2010-03-01 solely to the training calendar. They use the same purchase history, population, features and label windows as the dev panel. The build keeps their rows in the digest-checked `kit_files` entry `training.csv`. The Hypotrail-facing `files` map, Items and References stay on the existing calendar.
+
+For every evaluation date, the launcher selects only rows whose label window has closed by that date, using the same `trainable` rule as each fit. Before a feature screen, fit or score, it excludes an evaluation date for every method if that fold lacks either label. The count appears in the run output and registry as `excluded_untrainable_dates`. An excluded date can still provide mature training rows for later dates. Null runs apply the same exclusion to their within-date permutations. Frames without the training section retain their legacy date selection.
+
 An acknowledgement is a complete `kit-decision/1` line marked `HUMAN`, with the person's words, question "Acknowledge leakage screen for FEATURE in frame FRAME_DIGEST and build BUILD_DIGEST?" and option `acknowledge`. The screen uses the same dev inputs the launcher will score. Its raw-feature ranking can flag a suspicious association for review, with the existing null check still exercised when the run proceeds.
 
 ## 7. Driving the kit

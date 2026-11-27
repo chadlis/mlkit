@@ -8,9 +8,11 @@ It runs on a public twin only: Online Retail II, by Daqing Chen, from the UCI Ma
 
 Under construction. The builder, the frame, the reference run and the exporter run (chadlis/mlkit#3), and so do the launcher's pipelines, its exploration budget and its null run (chadlis/mlkit#4). The decision log with `decide` and `cite`, the stops with their exit 3 and exit 5, and the gate (chadlis/mlkit#5) run too. The guard of the conductor's marker file, which prevents both owner-word marks while a conductor runs (chadlis/mlkit#17), is in place; the conductor that will hold the file is not built yet. The roles, the conductor and the evaluator job do not run yet. The export follows the draft contract `contracts/ml-scores-1/`. The owner has approved the development framing in D-216 and D-217 on chadlis/hypotrail#75. The end-to-end test with Hypotrail is a strict expected failure until Hypotrail's ranking Track imports, assesses and compares.
 
-**The development gate is open.** The four framing answers and the leakage rule have source-linked RELAYED records in `answers.yaml`. They open `mlkit run` and `mlkit export`. The remaining modelling and evaluation questions still block evaluation. The gate test checks the exit 7 refusal in a separate checkout with empty answers. Evidence ranks `HUMAN` > `RELAYED` > `PROXY`. A relay records the owner's exact words, their HTTPS source and the agent that copied them. It carries no authentication. `mlkit status` shows the mark of each answer.
+**The development gate is open.** The framing, leakage and training answers have source-linked RELAYED records in `answers.yaml`. They open `mlkit run` and `mlkit export`. The remaining modelling and evaluation questions still block evaluation. Evidence ranks `HUMAN` > `RELAYED` > `PROXY`. A relay records the owner's exact words, their HTTPS source and the agent that copied them. It carries no authentication. `mlkit status` shows the mark of each answer.
 
 The launcher checks the reference rule and candidate pipelines against `features.yaml` and screens their features on mature dev Items before fitting or scoring. The committed frame sets `leakage.ratio_to_ceiling` to 0.95, so the refusal threshold is 95% of the mean per-date recall ceiling. The recorded owner answer opens the development gate alongside the four framing answers. A launch that uses a frame without the ratio exits 4 with `LEAKAGE_THRESHOLD_MISSING` after the gate opens. See the feature screen in `docs/design.md`.
+
+The three training-only dates in early 2010 give the first development dates a mature training fold. The launcher uses one policy for all methods and reports how many development dates it excluded because their training fold lacked either label.
 
 ## Layout
 
@@ -37,7 +39,7 @@ Planned modules are marked "later".
 - `.github/workflows/`: `ci.yml` (pytest), `e2e.yml` (the end-to-end tests against the Hypotrail commit of `hypotrail.pin`) and, later, `evaluator.yml` (manual, in a protected environment). In `e2e.yml` the twin is downloaded by its own `fetch` job. If UCI cannot be reached, that job fails with "blocked: UCI download failed" and the `e2e` job shows as skipped, so a download outage is never read as a test result.
 - `decisions/log.jsonl`: the kit's decision log (`kit-decision/1`), appended by `mlkit decide`.
 - `data.lock.json`, `frame.yaml`: the twin's source and digests, and the task.
-- `questions.yaml`, `answers.yaml`: the gate's questions per phase, and the owner's answers (none yet).
+- `questions.yaml`, `answers.yaml`: the gate's questions by phase and pointers to the owner's recorded answers.
 - `contracts/`: the file formats shared with Hypotrail and agentkit (JSON Schemas and examples), copied from their owners and pinned in `contracts.lock.json`.
 - `docs/design.md`: the bricks, the contract with Hypotrail, the wall, the decision log, the budget, the stops, and the two modes.
 

@@ -30,6 +30,9 @@ class Frame:
     stagnation_runs: int
     stagnation_gain: float
     budget_reached: bool
+    training_only: tuple[dt.date, ...] = ()
+    training_report_date: dt.date | None = None
+    exclude_untrainable_dates: bool = False
 
     def mature(self, as_of: dt.date) -> bool:
         return as_of + self.horizon <= self.label_cutoff
@@ -80,6 +83,17 @@ def load(path: Path) -> Frame:
         as_of = _months(first, last)
         windows = {name: [d for d in as_of if dates(values["windows"][name])[0] <= d <= dates(values["windows"][name])[1]]
                    for name in ("dev", "held_out")}
+        training_only, report_date = (), None
+        if "training" in values:
+            training = values["training"]
+            if not isinstance(training["only_dates"], list) or training["exclude_untrainable_dates"] is not True:
+                raise ValueError("training declares an early date list and shared exclusion of untrainable dates")
+            training_only = tuple(dt.date.fromisoformat(str(day)) for day in training["only_dates"])
+            report_date = dt.date.fromisoformat(str(training["report_date"]))
+            if not training_only or tuple(sorted(set(training_only))) != training_only or any(day.day != 1 or day >= first for day in training_only):
+                raise ValueError("training-only dates must be unique first days of months before the evaluation calendar, in order")
+            if not windows["dev"] or report_date != windows["dev"][-1]:
+                raise ValueError("the training report date must be the last dev date")
         frame = Frame(values=_plain(values), digest=digest_of(values), as_of=as_of,
                       horizon=dt.timedelta(days=int(values["horizon_days"])),
                       label_cutoff=dt.date.fromisoformat(str(values["label_cutoff"])),
@@ -89,13 +103,16 @@ def load(path: Path) -> Frame:
                       too_good=float(values["stops"]["too_good"]["recall_over_ceiling"]),
                       stagnation_runs=int(values["stops"]["stagnation"]["runs"]),
                       stagnation_gain=float(values["stops"]["stagnation"]["min_gain"]),
-                      budget_reached=bool(values["stops"]["budget_reached"]))
+                      budget_reached=bool(values["stops"]["budget_reached"]), training_only=training_only,
+                      training_report_date=report_date, exclude_untrainable_dates="training" in values)
     except (KeyError, TypeError, ValueError) as error:
         raise _invalid(path, f"lacks a usable value ({error})") from None
     if not frame.dev or not frame.held_out:
         raise _invalid(path, "a window holds no as-of date")
     if not all(frame.mature(d) for d in frame.dev + frame.held_out):
         raise _invalid(path, "a window holds an immature date")
+    if frame.training_only and not all(day + frame.horizon <= frame.dev[0] for day in frame.training_only):
+        raise _invalid(path, "every training-only date must mature by the first dev date")
     if frame.dev[-1] + frame.horizon > frame.held_out[0]:
         raise _invalid(path, "a dev label window closes after the first held-out date")
     return frame
