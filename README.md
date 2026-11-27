@@ -6,7 +6,7 @@ It runs on a public twin only: Online Retail II, by Daqing Chen, from the UCI Ma
 
 ## Status
 
-Under construction. The builder, the frame, the reference run and the exporter run (chadlis/mlkit#3), and so do the launcher's pipelines, its exploration budget and its null run (chadlis/mlkit#4). The decision log with `decide` and `cite`, the stops with their exit 3 and exit 5, and the gate (chadlis/mlkit#5) run too. The guard of the conductor's marker file, which prevents both owner-word marks while a conductor runs (chadlis/mlkit#17), is in place; the conductor that will hold the file is not built yet. The roles, the conductor and the evaluator job do not run yet. The export follows the draft contract `contracts/ml-scores-1/`. The owner has approved the development framing in D-216 and D-217 on chadlis/hypotrail#75. The end-to-end test with Hypotrail is a strict expected failure until Hypotrail's ranking Track imports, assesses and compares.
+Under construction. The builder, the frame, the reference run and the exporter run (chadlis/mlkit#3), and so do the launcher's pipelines, its exploration budget and its null run (chadlis/mlkit#4). The decision log with `decide` and `cite`, the stops with their exit 3 and exit 5, and the gate (chadlis/mlkit#5) run too. The guard of the conductor's marker file, which prevents both owner-word marks while a conductor runs (chadlis/mlkit#17), is in place; the conductor that will hold the file is not built yet. The roles, the conductor and the evaluator job do not run yet. The export follows the accepted `ml-scores/1` contract. The owner approved the development framing and training rules in D-216, D-217 and D-230/D-231 on chadlis/hypotrail#75. The pinned development test runs the scoring export through native Hypotrail Import, Assessment and Comparison.
 
 **The development gate is open.** The framing, leakage and training answers have source-linked RELAYED records in `answers.yaml`. They open `mlkit run` and `mlkit export`. The remaining modelling and evaluation questions still block evaluation. Evidence ranks `HUMAN` > `RELAYED` > `PROXY`. A relay records the owner's exact words, their HTTPS source and the agent that copied them. It carries no authentication. `mlkit status` shows the mark of each answer.
 
@@ -76,7 +76,7 @@ hypotrail import ml --study STUDY --source scores.csv --mapping mapping.json --p
 hypotrail assess / compare / report
 ```
 
-Hypotrail's `import ml` accepts only its temporal regression Track today; a ranking Track for (entity, date) scores is planned there. The export's columns are fixed by the draft contract `ml-scores/1` (`contracts/ml-scores-1/`).
+The ranking Track verifies the development build in an explicit private working directory before initializing the Study. The accepted `ml-scores/1` contract fixes the export columns (`contracts/ml-scores-1/`).
 
 ## Install
 

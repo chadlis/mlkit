@@ -1,7 +1,7 @@
 name: e2e
 
 # The end-to-end tests (D-170) against the Hypotrail commit of hypotrail.pin, or `hypotrail_ref` when dispatched.
-# They are strict expected failures until Hypotrail's ranking Track imports and assesses (M1) and compares (M2).
+# Native ranking Import, Assessment and Comparison must pass when the development gate is open.
 
 on:
   pull_request:

@@ -45,15 +45,15 @@ def test_the_end_to_end_workflow_runs_the_e2e_tests_against_the_pinned_hypotrail
     assert re.fullmatch(r"[0-9a-f]{40}\n", (ROOT / "hypotrail.pin").read_text(encoding="utf-8"))
 
 
-def test_each_end_to_end_test_is_a_strict_expected_failure_until_hypotrail_imports_assesses_and_compares(monkeypatch):
+def test_each_native_ranking_end_to_end_test_requires_actual_success(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / "tests" / "e2e"))
     for name in ("test_dev_end_to_end.py", "test_references.py"):
         spec = importlib.util.spec_from_file_location(name[:-3], ROOT / "tests" / "e2e" / name)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        marks = module.pytestmark if isinstance(module.pytestmark, list) else [module.pytestmark]
-        [mark] = [mark for mark in marks if mark.name == "xfail"]
-        assert mark.kwargs["strict"] is True, name
+        marks = getattr(module, "pytestmark", [])
+        marks = marks if isinstance(marks, list) else [marks]
+        assert not {mark.name for mark in marks} & {"skip", "skipif", "xfail"}, name
 
 
 def test_no_committed_code_imports_a_model_client():

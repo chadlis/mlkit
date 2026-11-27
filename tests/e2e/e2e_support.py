@@ -2,20 +2,21 @@
 
 import csv
 from collections import Counter
+import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path
 
+from mlkit.build import read_build_artifact
+from mlkit.errors import KitError
+
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = Path(os.environ.get("HYPOTRAIL_CHECKOUT", ROOT / "hypotrail")).resolve() / "examples"
 WORKLOAD = "online_retail_ii"
-
-
-class HypotrailNotReady(Exception):
-    """Hypotrail refuses `online_retail_ii` as an unknown Workload: the one expected failure until its ranking Track imports, assesses and compares."""
 
 
 def kit_raw(*args, cwd: Path, env: dict | None = None) -> subprocess.CompletedProcess:
@@ -43,15 +44,16 @@ def hypotrail(*args) -> dict:
     code, printed = hypotrail_raw(*args)
     if code != 0:
         error = printed.get("error") or {}
-        said = f"hypotrail {' '.join(map(str, args))} exited {code}: {printed}"
-        if error.get("code") == "UNKNOWN_WORKLOAD" and (error.get("details") or {}).get("workload") == WORKLOAD:
-            raise HypotrailNotReady(said)
+        error_code = error.get("code") or "UNSTRUCTURED_OUTPUT"
+        if not isinstance(error_code, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]*", error_code):
+            error_code = "UNSTRUCTURED_OUTPUT"
+        said = f"hypotrail {args[0]} exited {code}: {error_code}"
         raise AssertionError(said)
     return printed
 
 
 def found(document, key):
-    """Every value under `key` anywhere in a printed object: the key names are the ranking Track's (M1) to fix."""
+    """Yield each occurrence of a named field in a CLI response."""
     if isinstance(document, dict):
         for name, value in document.items():
             if name == key:
@@ -67,14 +69,88 @@ def table(path: Path) -> list[dict]:
         return list(csv.DictReader(handle))
 
 
+def _stage_bytes(directory: int, name: str) -> bytes:
+    refusal = f"{name} must be a regular development build file"
+    try:
+        raw = read_build_artifact(Path(name), dir_fd=directory)
+    except KitError:
+        raise ValueError(refusal) from None
+    if raw is None:
+        raise ValueError(refusal)
+    return raw
+
+
+def stage_dev_workload(source: Path, scratch: Path) -> tuple[Path, Path]:
+    """Supply the ranking CLI with an explicit, private copy of the development build."""
+    refusal = "Use a regular development build directory"
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        expected = source.lstat()
+        if not stat.S_ISDIR(expected.st_mode) or source.resolve(strict=True) != source.absolute():
+            raise ValueError(refusal)
+        directory = os.open(source, flags)
+    except (OSError, RuntimeError):
+        raise ValueError(refusal) from None
+
+    try:
+        opened = os.fstat(directory)
+        if not stat.S_ISDIR(opened.st_mode) or not os.path.samestat(expected, opened):
+            raise ValueError(refusal)
+        build_bytes = _stage_bytes(directory, "build.json")
+        build = json.loads(build_bytes)
+        development_files = ("items.csv", "references-dev.csv")
+        if set(build["files"]) != set(development_files):
+            raise ValueError("The development build must declare only items.csv and references-dev.csv")
+        snapshots = {name: _stage_bytes(directory, name) for name in development_files}
+    finally:
+        os.close(directory)
+
+    scratch.mkdir(mode=0o700)
+    private_build = scratch / "build"
+    private_build.mkdir(mode=0o700)
+    examples = scratch / "examples"
+    workload = examples / WORKLOAD
+    workload.mkdir(parents=True)
+    for name, content in snapshots.items():
+        (private_build / name).write_bytes(content)
+    (private_build / "build.json").write_bytes(build_bytes)
+
+    [twin] = json.loads((ROOT / "data.lock.json").read_bytes())["sources"]
+    notice = f"{twin['citation']}\nLicence: {twin['license']}\n".encode()
+    (workload / "NOTICE").write_bytes(notice)
+    files = {**build["files"], "build.json": {"sha256": hashlib.sha256(build_bytes).hexdigest(), "size_bytes": len(build_bytes)}}
+    common = {
+        "as_of": build["label_cutoff"],
+        "license": twin["license"],
+        "notice": "NOTICE",
+        "notice_sha256": hashlib.sha256(notice).hexdigest(),
+    }
+    manifest = {
+        "schema_version": "data-manifest/1",
+        "sources": [{"dataset_id": name, **common, **metadata} for name, metadata in files.items()],
+    }
+    (workload / "data-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    declaration = {
+        "track": "ranking",
+        "horizon_days": 90,
+        "question": "Does the imported score rank likely repeat purchasers?",
+        "objective": "Rank customers by repeat-purchase likelihood.",
+        "limitations": [],
+    }
+    (workload / "workload.json").write_text(json.dumps(declaration), encoding="utf-8")
+    return examples, private_build
+
+
 def references_problems(held: list[str], items: list[dict]) -> list[str]:
-    """What keeps `held`, the Item IDs of a References set's rows, from being one row per mature dev Item: counts, not only sets."""
+    """Count differences from one Reference per mature dev Item without publishing subject IDs."""
     expected = Counter(row["item_id"] for row in items if row["partition"] == "dev" and row["mature"] == "true")
     rows = Counter(held)
-    problems = [f"{item_id} has {count} rows" for item_id, count in sorted(rows.items()) if count > 1]
-    problems += [f"{item_id} has no row" for item_id in sorted(expected - rows)]
-    problems += [f"{item_id} is not a mature dev Item" for item_id in sorted(set(rows) - set(expected))]
-    return problems
+    counts = {
+        "IDs with duplicate Reference rows": sum(count > 1 for count in rows.values()),
+        "mature dev Items missing a Reference": len(expected - rows),
+        "References outside the mature dev set": len(set(rows) - set(expected)),
+    }
+    return [f"{category}: {count}" for category, count in counts.items() if count]
 
 
 def clone(tmp_path_factory) -> Path:

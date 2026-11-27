@@ -59,9 +59,9 @@ def _plain_build_file(entry: os.stat_result) -> bool:
     return stat.S_ISREG(entry.st_mode) and entry.st_nlink == 1
 
 
-def _build_file_status(path: Path) -> os.stat_result | None:
+def _build_file_status(path: Path, *, dir_fd: int | None = None) -> os.stat_result | None:
     try:
-        entry = path.lstat()
+        entry = path.lstat() if dir_fd is None else os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
     except FileNotFoundError:
         return None
     if not _plain_build_file(entry):
@@ -69,14 +69,14 @@ def _build_file_status(path: Path) -> os.stat_result | None:
     return entry
 
 
-def read_build_artifact(path: Path) -> bytes | None:
+def read_build_artifact(path: Path, *, dir_fd: int | None = None) -> bytes | None:
     """Read one unaliased regular build file through its checked descriptor."""
-    entry = _build_file_status(path)
+    entry = _build_file_status(path, dir_fd=dir_fd)
     if entry is None:
         return None
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        descriptor = os.open(path, flags)
+        descriptor = os.open(path, flags) if dir_fd is None else os.open(path, flags, dir_fd=dir_fd)
     except OSError:
         raise _invalid_build_artifact(path) from None
     with os.fdopen(descriptor, "rb") as handle:

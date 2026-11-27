@@ -27,3 +27,10 @@ def test_a_missing_or_an_extra_or_an_immature_item_is_a_problem():
     assert references_problems(["1@2011-01-01"], ITEMS) != []
     assert references_problems(["1@2011-01-01", "2@2011-01-01", "1@2011-06-01"], ITEMS) != []
     assert references_problems(["1@2011-01-01", "2@2011-01-01", "1@2011-10-01"], ITEMS) != []
+
+
+def test_a_references_mismatch_reports_the_count_without_subject_ids():
+    unexpected = "1@2011-06-01"
+    problems = references_problems(["1@2011-01-01", "2@2011-01-01", unexpected], ITEMS)
+    assert len(problems) == 1
+    assert unexpected not in problems[0]
