@@ -6,10 +6,12 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from mlkit.build import read_build_artifact
+from mlkit.errors import KitError
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = Path(os.environ.get("HYPOTRAIL_CHECKOUT", ROOT / "hypotrail")).resolve() / "examples"
@@ -50,7 +52,7 @@ def hypotrail(*args) -> dict:
 
 
 def found(document, key):
-    """Every value under `key` anywhere in a printed object: the key names are the ranking Track's (M1) to fix."""
+    """Yield each occurrence of a named field in a CLI response."""
     if isinstance(document, dict):
         for name, value in document.items():
             if name == key:
@@ -66,20 +68,27 @@ def table(path: Path) -> list[dict]:
         return list(csv.DictReader(handle))
 
 
+def _stage_bytes(source: Path, name: str) -> bytes:
+    refusal = f"{name} must be a regular development build file"
+    try:
+        raw = read_build_artifact(source / name)
+    except KitError:
+        raise ValueError(refusal) from None
+    if raw is None:
+        raise ValueError(refusal)
+    return raw
+
+
 def stage_dev_workload(source: Path, scratch: Path) -> tuple[Path, Path]:
     """Supply the ranking CLI with an explicit, private copy of the development build."""
-    metadata_path = source / "build.json"
-    if metadata_path.is_symlink() or not metadata_path.is_file():
-        raise ValueError("build.json must be a regular development build file")
-    build_bytes = metadata_path.read_bytes()
+    if source.is_symlink() or not source.is_dir():
+        raise ValueError("Use a regular development build directory")
+    build_bytes = _stage_bytes(source, "build.json")
     build = json.loads(build_bytes)
     development_files = ("items.csv", "references-dev.csv")
     if set(build["files"]) != set(development_files):
         raise ValueError("The development build must declare only items.csv and references-dev.csv")
-    for name in development_files:
-        path = source / name
-        if path.is_symlink() or not path.is_file():
-            raise ValueError(f"{name} must be a regular development build file")
+    snapshots = {name: _stage_bytes(source, name) for name in development_files}
 
     scratch.mkdir(mode=0o700)
     private_build = scratch / "build"
@@ -87,8 +96,8 @@ def stage_dev_workload(source: Path, scratch: Path) -> tuple[Path, Path]:
     examples = scratch / "examples"
     workload = examples / WORKLOAD
     workload.mkdir(parents=True)
-    for name in development_files:
-        shutil.copyfile(source / name, private_build / name)
+    for name, content in snapshots.items():
+        (private_build / name).write_bytes(content)
     (private_build / "build.json").write_bytes(build_bytes)
 
     [twin] = json.loads((ROOT / "data.lock.json").read_bytes())["sources"]

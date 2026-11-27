@@ -6,6 +6,7 @@ import json
 
 from e2e_support import WORKLOAD, hypotrail, hypotrail_raw, references_problems, stage_dev_workload, table
 
+
 def references_of(study, spec) -> list[str]:
     [entry] = [artifact for artifact in spec["artifacts"] if artifact["ref"]["role"] == "references"]
     text = (study / entry["ref"]["path"]).read_text(encoding="utf-8")
@@ -18,7 +19,7 @@ def test_the_study_s_references_hold_one_row_per_mature_dev_item_and_no_immature
     study = tmp_path / "study"
     examples, build = stage_dev_workload(produced["build"], tmp_path / "ranking")
     init = hypotrail("init", "--workload", WORKLOAD, "--study", study, "--examples-dir", examples, "--build-dir", build)
-    assert references_problems(references_of(study, init["study"]), table(produced["build"] / "items.csv")) == []
+    assert references_problems(references_of(study, init["study"]), table(build / "items.csv")) == []
 
 
 def test_importing_a_population_that_holds_an_immature_item_is_refused(produced, tmp_path):
@@ -26,7 +27,7 @@ def test_importing_a_population_that_holds_an_immature_item_is_refused(produced,
     examples, build = stage_dev_workload(produced["build"], tmp_path / "ranking")
     hypotrail("init", "--workload", WORKLOAD, "--study", study, "--examples-dir", examples, "--build-dir", build)
     export = produced["export"]
-    immature = next(row["item_id"] for row in table(produced["build"] / "items.csv") if row["mature"] == "false")
+    immature = next(row["item_id"] for row in table(build / "items.csv") if row["mature"] == "false")
     population = json.loads((export / "population.json").read_text(encoding="utf-8"))
     (tmp_path / "population.json").write_text(json.dumps({"item_ids": population["item_ids"] + [immature]}), encoding="utf-8")
     scores = (export / "scores.csv").read_text(encoding="utf-8") + f"{immature},0\n"

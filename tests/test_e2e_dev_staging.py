@@ -56,7 +56,8 @@ def test_rejects_protected_sources_in_the_development_manifest_before_copying(tm
 
 
 @pytest.mark.parametrize("redirected", ["build.json", "items.csv", "references-dev.csv"])
-def test_refuses_redirected_development_files_before_staging(tmp_path, redirected):
+@pytest.mark.parametrize("link", ["symbolic", "hard"])
+def test_refuses_redirected_development_files_before_staging(tmp_path, redirected, link):
     source = tmp_path / "build"
     source.mkdir()
     files = {"items.csv": b"synthetic items", "references-dev.csv": b"synthetic dev References"}
@@ -64,11 +65,27 @@ def test_refuses_redirected_development_files_before_staging(tmp_path, redirecte
     for name, content in {**files, "build.json": json.dumps(build).encode()}.items():
         file = source / name
         if name == redirected:
-            file.symlink_to(source / "never-open-this-synthetic-path")
+            target = tmp_path / "synthetic-protected-file"
+            target.write_bytes(content)
+            if link == "symbolic":
+                file.symlink_to(target)
+            else:
+                file.hardlink_to(target)
         else:
             file.write_bytes(content)
 
     with pytest.raises(ValueError, match="regular development build file"):
         stage_dev_workload(source, tmp_path / "scratch")
+
+    assert not (tmp_path / "scratch").exists()
+
+
+def test_refuses_a_redirected_source_directory(tmp_path):
+    actual = tmp_path / "actual"
+    actual.mkdir()
+    redirected = tmp_path / "build"
+    redirected.symlink_to(actual, target_is_directory=True)
+    with pytest.raises(ValueError, match="regular development build directory"):
+        stage_dev_workload(redirected, tmp_path / "scratch")
 
     assert not (tmp_path / "scratch").exists()
