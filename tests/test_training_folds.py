@@ -241,6 +241,8 @@ def test_a_training_inode_gaining_a_second_link_during_open_is_refused(tmp_path,
     ("stale", (2, "FRAME_CHANGED")),
     ("public", (6, "TRAINING_BUILD_INVALID")),
     ("undeclared", (6, "TRAINING_BUILD_INVALID")),
+    ("./training.csv", (6, "BUILD_FILE_NAME_INVALID")),
+    ("nested/../training.csv", (6, "BUILD_FILE_NAME_INVALID")),
 ])
 def test_the_launcher_checks_training_metadata_before_reading_the_artifact(tmp_path, monkeypatch, kind, expected):
     twin = make_twin(tmp_path) if kind == "undeclared" else training_twin(tmp_path, negative_history=True)
@@ -254,18 +256,27 @@ def test_the_launcher_checks_training_metadata_before_reading_the_artifact(tmp_p
         report = json.loads(manifest.read_text(encoding="utf-8"))
         if kind == "public":
             report["files"]["training.csv"] = report["kit_files"].pop("training.csv")
-        else:
+        elif kind == "undeclared":
             artifact.write_text("synthetic unframed bytes\n", encoding="utf-8")
             report["kit_files"]["training.csv"] = {
                 "sha256": sha256(artifact), "size_bytes": artifact.stat().st_size,
             }
+        else:
+            (twin["build"] / "nested").mkdir()
+            report["files"][kind] = report["kit_files"]["training.csv"]
         manifest.write_text(json.dumps(report), encoding="utf-8")
     real_open = os.open
+    digest = launcher._sha256
+
+    def watched_digest(path):
+        assert os.path.normpath(path) != str(artifact), "training aliases must not be hashed"
+        return digest(path)
 
     def watched(path, flags, *args, **kwargs):
-        assert os.fsdecode(path) != str(artifact), "training metadata must be validated before opening the artifact"
+        assert os.path.normpath(os.fsdecode(path)) != str(artifact), "training metadata must be validated before opening the artifact"
         return real_open(path, flags, *args, **kwargs)
 
+    monkeypatch.setattr(launcher, "_sha256", watched_digest)
     monkeypatch.setattr(os, "open", watched)
     code, document = run(twin, "--reference")
     assert (code, document["code"]) == expected

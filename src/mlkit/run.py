@@ -94,6 +94,8 @@ def _checked_build(build_dir: Path, frame: frames.Frame) -> tuple[dict, bytes | 
     if HELD_OUT in files or HELD_OUT in kit_files:
         raise KitError("HELD_OUT_REFUSED", EXIT_HELD_OUT, f"{build_dir}/build.json names {HELD_OUT}: the launcher refuses a build made for the evaluator job",
                        {"build": str(build_dir)})
+    if any(name in {"", ".", ".."} or "/" in name or "\\" in name for name in (*files, *kit_files)):
+        raise KitError("BUILD_FILE_NAME_INVALID", EXIT_DATA, "a build report must use flat basenames for its files")
     if report["frame_digest"] != frame.digest:
         raise KitError("FRAME_CHANGED", EXIT_INVALID, "the frame is not the one the build was made with: build again",
                        {"build_frame_digest": report["frame_digest"], "frame_digest": frame.digest})
