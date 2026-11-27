@@ -1,6 +1,7 @@
 """The Data and baseline stations against a synthetic training calendar."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ import pytest
 
 from test_training_folds import training_twin
 from twin import build, cli, run
+from mlkit import run as launcher
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,10 +20,13 @@ def data_report(twin):
     return cli("data-report", "--frame", twin["frame"], "--build", twin["build"], "--workdir", twin["root"])
 
 
-def test_the_data_report_gets_the_one_mature_training_fold_without_ids_or_current_evaluation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("horizon", [0, 30])
+def test_the_data_report_gets_the_one_mature_training_fold_without_ids_or_current_evaluation(tmp_path, monkeypatch, horizon):
     import sys
 
     twin = training_twin(tmp_path, negative_history=True)
+    definition = twin["frame"].read_text(encoding="utf-8")
+    twin["frame"].write_text(definition.replace("horizon_days: 30", f"horizon_days: {horizon}"), encoding="utf-8")
     assert build(twin)[0] == 0
     seen = []
 
@@ -66,6 +71,54 @@ def test_data_report_refuses_an_evaluator_build_before_generating_an_artifact(tm
     code, document = data_report(twin)
     assert (code, document["code"]) == (9, "HELD_OUT_REFUSED")
     assert not (twin["root"] / "experiments" / "training-table.html").exists()
+
+
+@pytest.mark.parametrize("filename", ["build.json", "items.csv", "features.csv", "references-dev.csv"])
+@pytest.mark.parametrize("link", ["symbolic", "hard"])
+def test_data_report_refuses_a_build_alias_without_opening_it(tmp_path, monkeypatch, filename, link):
+    twin = training_twin(tmp_path, negative_history=True)
+    assert build(twin)[0] == 0
+    artifact = twin["build"] / filename
+    alias_target = tmp_path / "synthetic-protected-artifact"
+    alias_target.write_bytes(artifact.read_bytes())
+    artifact.unlink()
+    if link == "symbolic":
+        artifact.symlink_to(alias_target)
+    else:
+        artifact.hardlink_to(alias_target)
+
+    open_path, open_fd = Path.open, os.open
+
+    def watch_path(path, *args, **kwargs):
+        assert path != artifact, "a protected alias must not be opened"
+        return open_path(path, *args, **kwargs)
+
+    def watch_fd(path, *args, **kwargs):
+        assert os.fsdecode(path) != str(artifact), "a protected alias must not be opened"
+        return open_fd(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", watch_path)
+    monkeypatch.setattr(os, "open", watch_fd)
+    code, document = data_report(twin)
+    assert (code, document["code"]) == (6, "BUILD_ARTIFACT_INVALID")
+    assert not (tmp_path / "experiments" / "training-table.html").exists()
+
+
+def test_data_report_parses_the_same_csv_bytes_it_verified(tmp_path, monkeypatch):
+    twin = training_twin(tmp_path, negative_history=True)
+    assert build(twin)[0] == 0
+    checked_build = launcher._checked_build
+
+    def replaced_after_check(*args, **kwargs):
+        checked = checked_build(*args, **kwargs)
+        artifact = twin["build"] / "features.csv"
+        artifact.write_text("a replaced synthetic file\n", encoding="utf-8")
+        return checked
+
+    monkeypatch.setattr(launcher, "_checked_build", replaced_after_check)
+    code, document = data_report(twin)
+    assert code == 0, document
+    assert document["details"]["training_items"] == 8
 
 
 @pytest.mark.parametrize("pipeline", ["dummy.py", "logistic.py", "hist_gradient_boosting.py"])

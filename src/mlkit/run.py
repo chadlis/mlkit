@@ -21,7 +21,7 @@ from pathlib import Path
 
 from mlkit import frame as frames
 from mlkit import features, gate, stops
-from mlkit.build import TRAINING_FILE, read_training_artifact
+from mlkit.build import TRAINING_FILE, read_build_artifact
 from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_FEATURE, EXIT_HELD_OUT, EXIT_INVALID, EXIT_OPEN_STOP, EXIT_STOP, KitError
 
 PREDS_COLUMNS = ["entity_id", "as_of", "window", "mature", "label", "score"]
@@ -49,8 +49,14 @@ def recall_at_top(rows, fraction: float) -> tuple[float | None, dict[str, float 
     return (sum(values) / len(values) if values else None), per_date
 
 
-def _table(path: Path) -> list[dict]:
-    with path.open(encoding="utf-8", newline="") as handle:
+def _csv_input(path: Path, snapshots: dict[str, bytes] | None):
+    if snapshots is not None:
+        return io.StringIO(snapshots[path.name].decode("utf-8"), newline="")
+    return path.open(encoding="utf-8", newline="")
+
+
+def _table(path: Path, snapshots: dict[str, bytes] | None) -> list[dict]:
+    with _csv_input(path, snapshots) as handle:
         return list(csv.DictReader(handle))
 
 
@@ -82,12 +88,19 @@ def _build_digest(entry) -> str | None:
     return entry.get("sha256") if isinstance(entry, dict) else entry
 
 
-def _checked_build(build_dir: Path, frame: frames.Frame) -> tuple[dict, bytes | None]:
+def _checked_build(build_dir: Path, frame: frames.Frame, *, snapshot_files: bool = False) -> tuple[dict, dict[str, bytes]]:
     if (build_dir / HELD_OUT).exists():
         raise KitError("HELD_OUT_REFUSED", EXIT_HELD_OUT, f"{build_dir} holds {HELD_OUT}: the launcher refuses a build made for the evaluator job",
                        {"build": str(build_dir)})
     try:
-        report = json.loads((build_dir / "build.json").read_text(encoding="utf-8"))
+        manifest = build_dir / "build.json"
+        if snapshot_files:
+            data = read_build_artifact(manifest)
+            if data is None:
+                raise FileNotFoundError(manifest)
+            report = json.loads(data.decode("utf-8"))
+        else:
+            report = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise KitError("BUILD_MISSING", EXIT_DATA, f"no build.json in {build_dir}: run mlkit build first", {"build": str(build_dir)}) from None
     files, kit_files = report["files"], report["kit_files"]
@@ -104,22 +117,24 @@ def _checked_build(build_dir: Path, frame: frames.Frame) -> tuple[dict, bytes | 
     expected_kit_files = {"features.csv", TRAINING_FILE} if frame.training_only else {"features.csv"}
     if set(files) != {"items.csv", "references-dev.csv"} or set(kit_files) != expected_kit_files:
         raise KitError("BUILD_FILE_NAME_INVALID", EXIT_DATA, "a development build report must name the kit's canonical files")
-    training = None
+    snapshots = {}
     for name, entry in {**files, **kit_files}.items():
         path = build_dir / name
         size = entry.get("size_bytes") if isinstance(entry, dict) else None
-        if name == TRAINING_FILE:
-            training = read_training_artifact(path)
-            matches = (training is not None
-                       and (not isinstance(entry, dict) or (type(size) is int and len(training) == size))
-                       and hashlib.sha256(training).hexdigest() == _build_digest(entry))
+        if name == TRAINING_FILE or snapshot_files:
+            data = read_build_artifact(path)
+            matches = (data is not None
+                       and (not isinstance(entry, dict) or (type(size) is int and len(data) == size))
+                       and hashlib.sha256(data).hexdigest() == _build_digest(entry))
+            if matches:
+                snapshots[name] = data
         else:
             matches = (path.is_file()
                        and (not isinstance(entry, dict) or (type(size) is int and path.stat().st_size == size))
                        and _sha256(path) == _build_digest(entry))
         if not matches:
             raise KitError("BUILD_DIGEST_MISMATCH", EXIT_DATA, f"{name} is not the file the build wrote", {"file": str(path)})
-    return report, training
+    return report, snapshots
 
 
 def _preds_bytes(rows: list[list]) -> bytes:
@@ -207,18 +222,19 @@ def _check_columns(fieldnames, names: tuple[str, ...]) -> None:
         raise KitError("FEATURE_NOT_IN_BUILD", EXIT_FEATURE, "the build lacks the declared features", {"features": missing})
 
 
-def _panel(build_dir: Path, names: tuple[str, ...], dev: tuple[dt.date, ...]) -> tuple[list[dict], list[int]]:
+def _panel(build_dir: Path, names: tuple[str, ...], dev: tuple[dt.date, ...],
+           snapshots: dict[str, bytes] | None = None) -> tuple[list[dict], list[int]]:
     """The mature Items at eligible dev dates with features and labels in the order of `items.csv`."""
     dates = {day.isoformat() for day in dev}
-    items = [item for item in _table(build_dir / "items.csv")
+    items = [item for item in _table(build_dir / "items.csv", snapshots)
              if item["partition"] == "dev" and item["mature"] == "true" and item["as_of"] in dates]
     item_ids = {item["item_id"] for item in items}
     path = build_dir / "features.csv"
-    with path.open(encoding="utf-8", newline="") as stream:
+    with _csv_input(path, snapshots) as stream:
         reader = csv.DictReader(stream)
         _check_columns(reader.fieldnames, names)
         by_item = {row["item_id"]: row for row in reader if row["item_id"] in item_ids}
-    labels = {row["item_id"]: int(row["label"]) for row in _table(build_dir / "references-dev.csv") if row["item_id"] in item_ids}
+    labels = {row["item_id"]: int(row["label"]) for row in _table(build_dir / "references-dev.csv", snapshots) if row["item_id"] in item_ids}
     rows = [_feature_row(item, by_item[item["item_id"]], names) for item in items]
     return rows, [labels[row["item_id"]] for row in rows]
 
@@ -256,11 +272,11 @@ def report_training_rows(build_dir: Path, frame: frames.Frame) -> list[dict]:
     at = frame.training_report_date
     if at is None:
         raise KitError("TRAINING_REPORT_NOT_DECLARED", EXIT_INVALID, "the frame has no declared training report date")
-    _, training_bytes = _checked_build(build_dir, frame)
+    _, snapshots = _checked_build(build_dir, frame, snapshot_files=True)
     names = features.BUILD_FEATURES
-    earlier_dev = tuple(day for day in frame.dev if trainable(day, at, frame.horizon))
-    rows, labels = _panel(build_dir, names, earlier_dev)
-    early_rows, early_labels = _training_only(training_bytes, names, frame.training_only)
+    earlier_dev = tuple(day for day in frame.dev if day < at and trainable(day, at, frame.horizon))
+    rows, labels = _panel(build_dir, names, earlier_dev, snapshots)
+    early_rows, early_labels = _training_only(snapshots.get(TRAINING_FILE), names, frame.training_only)
     examples = _training_examples(rows + early_rows, labels + early_labels)
     training = [{**row, "label": label} for row, label in _training_fold(examples, at, frame.horizon)]
     if not training:
@@ -381,7 +397,7 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
         if blocking:
             raise KitError("STOP_OPEN", EXIT_OPEN_STOP, f"{', '.join(blocking)} open: a stop is resumed only by a HUMAN decision that cites it",
                            {"open_stops": blocking})
-        report, training_bytes = _checked_build(build_dir, frame)
+        report, snapshots = _checked_build(build_dir, frame)
         candidates = [None]
         names = ("recency_days",)
         if pipeline:
@@ -396,7 +412,7 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
         features.require_registered(workdir, names)
         ratio = features.threshold(frame)
         dev, dev_labels = _panel(build_dir, names, frame.dev)
-        training_only, training_labels = _training_only(training_bytes, names, frame.training_only)
+        training_only, training_labels = _training_only(snapshots.get(TRAINING_FILE), names, frame.training_only)
         pool, pool_labels = dev + training_only, dev_labels + training_labels
         examples = _training_examples(pool, pool_labels)
         excluded = _untrainable_dates(frame, examples)

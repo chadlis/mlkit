@@ -50,39 +50,39 @@ def _contract(message: str, details: dict | None = None) -> KitError:
     return KitError("DATA_CONTRACT", EXIT_DATA, message, details)
 
 
-def _invalid_training_artifact(path: Path) -> KitError:
-    return KitError("TRAINING_ARTIFACT_INVALID", EXIT_DATA, "the training build artifact must be a regular file with one filesystem link",
-                    {"file": str(path)})
+def _invalid_build_artifact(path: Path) -> KitError:
+    code = "TRAINING_ARTIFACT_INVALID" if path.name == TRAINING_FILE else "BUILD_ARTIFACT_INVALID"
+    return KitError(code, EXIT_DATA, "the build artifact must be a regular file with one filesystem link", {"file": str(path)})
 
 
-def _plain_training_file(entry: os.stat_result) -> bool:
+def _plain_build_file(entry: os.stat_result) -> bool:
     return stat.S_ISREG(entry.st_mode) and entry.st_nlink == 1
 
 
-def _training_file_status(path: Path) -> os.stat_result | None:
+def _build_file_status(path: Path) -> os.stat_result | None:
     try:
         entry = path.lstat()
     except FileNotFoundError:
         return None
-    if not _plain_training_file(entry):
-        raise _invalid_training_artifact(path)
+    if not _plain_build_file(entry):
+        raise _invalid_build_artifact(path)
     return entry
 
 
-def read_training_artifact(path: Path) -> bytes | None:
-    """Read a regular, independently verified training file once without following filesystem aliases."""
-    entry = _training_file_status(path)
+def read_build_artifact(path: Path) -> bytes | None:
+    """Read one unaliased regular build file through its checked descriptor."""
+    entry = _build_file_status(path)
     if entry is None:
         return None
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         descriptor = os.open(path, flags)
     except OSError:
-        raise _invalid_training_artifact(path) from None
+        raise _invalid_build_artifact(path) from None
     with os.fdopen(descriptor, "rb") as handle:
         actual = os.fstat(handle.fileno())
-        if not _plain_training_file(actual) or not os.path.samestat(entry, actual):
-            raise _invalid_training_artifact(path)
+        if not _plain_build_file(actual) or not os.path.samestat(entry, actual):
+            raise _invalid_build_artifact(path)
         return handle.read()
 
 
@@ -214,7 +214,7 @@ def _write_training(out: Path, purchases: dict[str, Purchases], frame: Frame) ->
 def build(lock_path: Path, data_dir: Path, frame: Frame, out: Path, held_out: bool = False) -> dict:
     """Writes `items.csv`, `features.csv`, `references-dev.csv` (and `references-held_out.csv` with `held_out`) and `build.json`."""
     if frame.training_only:
-        _training_file_status(out / TRAINING_FILE)
+        _build_file_status(out / TRAINING_FILE)
     source = fetch.read_lock(lock_path)
     path = fetch.fetch(lock_path, data_dir)
     purchases, counts, last_day = read_twin(path)

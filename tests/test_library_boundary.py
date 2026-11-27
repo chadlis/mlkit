@@ -17,8 +17,10 @@ REJECTED_DISTRIBUTIONS = {
     "vl-convert-python", "xgboost",
 }
 FORBIDDEN_IMPORTS = REJECTED_DISTRIBUTIONS | {"hypothesis", "sklego"}
-# AggJoiner and MultiAggJoiner depend on the point-in-time filter, which needs a behavioral check.
 FORBIDDEN_APIS = {"AggTarget", "GridSearchCV", "LLMEncoder", "TimeSeriesSplit"}
+# This runtime has no auxiliary table with a tested prior date filter. A future call site needs
+# an explicit scoped exception and a truncation test showing that later rows cannot reach its join.
+UNPROVEN_TEMPORAL_JOIN_APIS = {"AggJoiner", "MultiAggJoiner"}
 
 
 def normalise(name: str) -> str:
@@ -53,6 +55,7 @@ def test_rejected_libraries_are_not_declared_directly():
 
 def test_runtime_avoids_rejected_imports_and_forbidden_apis():
     violations = []
+    guarded_apis = FORBIDDEN_APIS | UNPROVEN_TEMPORAL_JOIN_APIS
     for directory in ("src", "examples"):
         for path in sorted((ROOT / directory).rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -64,8 +67,8 @@ def test_runtime_avoids_rejected_imports_and_forbidden_apis():
                     if not node.level and node.module:
                         name = normalise(node.module.split(".")[0])
                         forbidden = {name} & FORBIDDEN_IMPORTS
-                    forbidden |= {alias.name for alias in node.names} & FORBIDDEN_APIS
-                elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_APIS:
+                    forbidden |= {alias.name for alias in node.names} & guarded_apis
+                elif isinstance(node, ast.Attribute) and node.attr in guarded_apis:
                     forbidden = {node.attr}
                 violations.extend((str(path.relative_to(ROOT)), node.lineno, name) for name in sorted(forbidden))
     assert not violations, "\n".join(f"{path}:{line}: {name}" for path, line, name in violations)
