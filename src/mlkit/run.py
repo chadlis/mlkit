@@ -76,9 +76,9 @@ def kit_commit() -> str:
     return done.stdout.strip() if done.returncode == 0 else "unknown"
 
 
-def _build_digest(entry) -> str:
+def _build_digest(entry) -> str | None:
     """A versioned file entry or the digest recorded by an earlier build."""
-    return entry["sha256"] if isinstance(entry, dict) else entry
+    return entry.get("sha256") if isinstance(entry, dict) else entry
 
 
 def _checked_build(build_dir: Path, frame: frames.Frame) -> dict:
@@ -94,7 +94,12 @@ def _checked_build(build_dir: Path, frame: frames.Frame) -> dict:
                        {"build": str(build_dir)})
     for name, entry in {**report["files"], **report["kit_files"]}.items():
         path = build_dir / name
-        if not path.is_file() or (isinstance(entry, dict) and path.stat().st_size != entry["size_bytes"]) or _sha256(path) != _build_digest(entry):
+        size = entry.get("size_bytes") if isinstance(entry, dict) else None
+        if (
+            not path.is_file()
+            or (isinstance(entry, dict) and (type(size) is not int or path.stat().st_size != size))
+            or _sha256(path) != _build_digest(entry)
+        ):
             raise KitError("BUILD_DIGEST_MISMATCH", EXIT_DATA, f"{name} is not the file the build wrote", {"file": str(path)})
     if report["frame_digest"] != frame.digest:
         raise KitError("FRAME_CHANGED", EXIT_INVALID, "the frame is not the one the build was made with: build again",
