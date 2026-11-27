@@ -243,6 +243,9 @@ def test_a_training_inode_gaining_a_second_link_during_open_is_refused(tmp_path,
     ("undeclared", (6, "TRAINING_BUILD_INVALID")),
     ("./training.csv", (6, "BUILD_FILE_NAME_INVALID")),
     ("nested/../training.csv", (6, "BUILD_FILE_NAME_INVALID")),
+    ("C:training.csv", (6, "BUILD_FILE_NAME_INVALID")),
+    ("TRAINING.CSV", (6, "BUILD_FILE_NAME_INVALID")),
+    ("training.csv.", (6, "BUILD_FILE_NAME_INVALID")),
 ])
 def test_the_launcher_checks_training_metadata_before_reading_the_artifact(tmp_path, monkeypatch, kind, expected):
     twin = make_twin(tmp_path) if kind == "undeclared" else training_twin(tmp_path, negative_history=True)

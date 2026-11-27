@@ -94,8 +94,6 @@ def _checked_build(build_dir: Path, frame: frames.Frame) -> tuple[dict, bytes | 
     if HELD_OUT in files or HELD_OUT in kit_files:
         raise KitError("HELD_OUT_REFUSED", EXIT_HELD_OUT, f"{build_dir}/build.json names {HELD_OUT}: the launcher refuses a build made for the evaluator job",
                        {"build": str(build_dir)})
-    if any(name in {"", ".", ".."} or "/" in name or "\\" in name for name in (*files, *kit_files)):
-        raise KitError("BUILD_FILE_NAME_INVALID", EXIT_DATA, "a build report must use flat basenames for its files")
     if report["frame_digest"] != frame.digest:
         raise KitError("FRAME_CHANGED", EXIT_INVALID, "the frame is not the one the build was made with: build again",
                        {"build_frame_digest": report["frame_digest"], "frame_digest": frame.digest})
@@ -103,6 +101,9 @@ def _checked_build(build_dir: Path, frame: frames.Frame) -> tuple[dict, bytes | 
         raise KitError("TRAINING_BUILD_INVALID", EXIT_DATA, "training.csv belongs only in kit_files under a declared training policy")
     if frame.training_only and TRAINING_FILE not in kit_files:
         raise KitError("TRAINING_BUILD_MISSING", EXIT_DATA, "the framed training-only data is missing from the build report")
+    expected_kit_files = {"features.csv", TRAINING_FILE} if frame.training_only else {"features.csv"}
+    if set(files) != {"items.csv", "references-dev.csv"} or set(kit_files) != expected_kit_files:
+        raise KitError("BUILD_FILE_NAME_INVALID", EXIT_DATA, "a development build report must name the kit's canonical files")
     training = None
     for name, entry in {**files, **kit_files}.items():
         path = build_dir / name
