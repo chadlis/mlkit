@@ -130,6 +130,20 @@ def test_the_conductor_s_and_the_evaluator_s_processes_cannot_write_human_and_th
     assert [line["by"] for line in log(kit)] == [process]
 
 
+def test_a_child_of_a_conductor_that_resets_the_marker_writes_human_which_is_the_documented_guard_limit_not_a_wall(kit):
+    """The marker guards against accidental HUMAN writes; it is not a wall (docs/design.md). A child of a conductor that drops
+    `MLKIT_PROCESS` from its own environment reads as `cli`, and `decide --mark human` goes through. A refusal here would need
+    something the child cannot reset, such as a marker file in the run directory."""
+    conductor = {**os.environ, decisions.PROCESS_VARIABLE: "conductor"}
+    child = ("import os, sys, subprocess; os.environ.pop(sys.argv[1]); "
+             "sys.exit(subprocess.run([sys.executable, '-m', 'mlkit.cli', *sys.argv[2:]]).returncode)")
+    done = subprocess.run([sys.executable, "-c", child, decisions.PROCESS_VARIABLE, "decide", "--mark", "human", "--words-file", str(kit["words"]),
+                           "--stop", "STOP-r-0002", "--question", "q", "--option", "o", "--workdir", str(kit["root"]), "--json"],
+                          env=conductor, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout
+    assert [(line["mark"], line["by"]) for line in log(kit)] == [("HUMAN", "cli")]
+
+
 def test_the_evaluator_entry_point_marks_its_process_so_neither_it_nor_a_child_can_write_human(kit, monkeypatch):
     assert evaluator.main(["build", "--lock", str(kit["root"] / "missing.json"), "--out", str(kit["root"] / "build")]) != 0
     assert os.environ.get(decisions.PROCESS_VARIABLE) == "evaluator"

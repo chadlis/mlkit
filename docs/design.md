@@ -82,11 +82,13 @@ Hypotrail's References (the labels it scores against) are read by Hypotrail only
 | `by` | The process that wrote the line (`conductor`, `cli`, `evaluator`) |
 
 - A `PROXY` line without a `rule`, or a `HUMAN` line without `words`, is refused.
-- The conductor's process refuses to write `HUMAN`, whatever it is given. An escalation parks the branch and waits; it is never answered by a rule.
+- The conductor's process refuses to write `HUMAN`, whatever it is given, while its marker holds. An escalation parks the branch and waits; it is never answered by a rule.
 - The writing process is named by `MLKIT_PROCESS`, which the conductor and the evaluator entry point set for themselves and their children; unset, it is `cli`. A `HUMAN` line is written only by `mlkit decide --mark human --words-file FILE` in an unmarked process.
+- The marker is a guard against accidental `HUMAN` writes, not a wall. A child process can reset `MLKIT_PROCESS` and write `HUMAN`, and an agent shell that was never marked counts as `cli`. What a `HUMAN` line proves is in its words and its `source`, not in the marker.
 - Gate answers count only when `HUMAN`. A `PROXY` answer may be proposed and shown; it opens nothing.
 - `HUMAN` means "a person's words were transcribed"; it does not authenticate anyone. The authenticated act is a pull request merged from a human account. The log says which.
 - `mlkit cite ID` prints the line's citation (`kit-citation/1`), which a Hypotrail Decision may hold as its `source`. Its level is derived, never stored: `pr` for a `HUMAN` line that cites a pull request in that form, `relayed` for any other `HUMAN` line, `none` for a `PROXY` line.
+- Level `pr` means "cited, form-checked offline, not verified with the forge": `mlkit` checks the citation's form and never asks the forge whether that pull request exists or was merged at that commit (ADR 0006 point 5 in chadlis/hypotrail). A `HUMAN` line that cites a made-up pull request in the right form gets `pr`.
 - These marks belong to the kit. They never become Decisions in a Hypotrail Study, and a Hypotrail Decision never becomes a kit mark: the two are reviewed apart.
 
 ## 5. The budget

@@ -1,8 +1,9 @@
 """The decision log, `decisions/log.jsonl` in the form `kit-decision/1`, and its citation `kit-citation/1` (`contracts/kit-decision-1/`).
 
 The writing process is named by `MLKIT_PROCESS`: unset or `cli` for the `mlkit` command, `conductor` or `evaluator` once
-`enter_process` has marked a process. The marker is inherited by every child process, and a marked process cannot unmark
-itself. A line's level is derived from its mark and source when it is cited, never stored."""
+`enter_process` has marked a process. The marker is inherited by every child process, and `enter_process` refuses to
+change it. It is a guard against accidental `HUMAN` writes, not a wall: a child process can reset the variable, and a shell
+that was never marked counts as `cli`. A line's level is derived from its mark and source when it is cited, never stored."""
 
 import datetime as dt
 import json
@@ -30,7 +31,8 @@ def _refused(code: str, message: str, details: dict | None = None) -> KitError:
 
 
 def process() -> str:
-    """The process that writes: `cli` unless a marker says otherwise. An unknown marker is refused rather than read as `cli`."""
+    """The process that writes: `cli` unless a marker says otherwise. An unknown marker is refused rather than read as `cli`.
+    The variable is only what the environment says: a process that resets it, or was never marked, reads as `cli`."""
     role = os.environ.get(PROCESS_VARIABLE) or "cli"
     if role not in PROCESSES:
         raise _refused("PROCESS_UNKNOWN", f"{PROCESS_VARIABLE}={role} names no writer of the log: {', '.join(PROCESSES)}")
@@ -38,7 +40,8 @@ def process() -> str:
 
 
 def enter_process(role: str) -> None:
-    """Marks this process and its children as `role`. A process marked `conductor` or `evaluator` stays so."""
+    """Marks this process and its children as `role`. This call refuses to move a process marked `conductor` or `evaluator`
+    to another role; it cannot stop the process or a child from resetting the variable."""
     current = process()
     if current != "cli" and current != role:
         raise _refused("PROCESS_MARKED", f"this process is the {current}'s and cannot become the {role}'s")
@@ -54,7 +57,8 @@ def lines(workdir: Path) -> list[dict]:
 
 def level(line: dict) -> str:
     """`pr` for a `HUMAN` line whose `source.pull_request` has the form of ADR 0006 in chadlis/hypotrail, `relayed` for any other
-    `HUMAN` line, `none` for a `PROXY` line."""
+    `HUMAN` line, `none` for a `PROXY` line. `pr` means cited, form-checked offline, not verified with the forge: the pull
+    request may not exist, or may not be merged at that commit."""
     if line["mark"] != "HUMAN":
         return "none"
     cited = line["source"].get("pull_request")
@@ -92,7 +96,7 @@ def _words(words_file: Path | None) -> str:
 
 def append(workdir: Path, *, question: str, option: str, mark: str, source: dict, by: str,
            rule: str | None = None, words_file: Path | None = None) -> dict:
-    """Appends one line to the log and returns it. `HUMAN` is refused unless `by` is `cli` and this process is unmarked."""
+    """Appends one line to the log and returns it. `HUMAN` is refused unless `by` is `cli` and `MLKIT_PROCESS` is unset or `cli`."""
     if not question.strip() or not option.strip():
         raise _refused("DECISION_EMPTY", "a decision names its question and the option kept")
     if mark == "PROXY":
