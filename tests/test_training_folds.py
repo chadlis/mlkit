@@ -21,7 +21,7 @@ training:
 """
 
 
-def training_twin(root, *, negative_history=False, wider=False):
+def training_twin(root, *, negative_history=False, wider=False, dev_positives=True):
     lines = [
         Line("500001", "10001", T("2010-09-25 10:00"), quantity=2, price=3.0),
         Line("500002", "10001", T("2010-10-15 10:00")),
@@ -33,6 +33,8 @@ def training_twin(root, *, negative_history=False, wider=False):
     ]
     if negative_history:
         lines.append(Line("500008", "10004", T("2010-09-20 10:00")))
+    if not dev_positives:
+        lines = [line for line in lines if line.invoice != "500006"]
     frame_text, training = FRAME, TRAINING
     if wider:
         frame_text = (FRAME.replace("2011-05-16", "2011-06-16")

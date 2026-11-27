@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from mlkit import build, decisions, export, fetch, frame, gate, markers, run, status
+from mlkit import build, data_report, decisions, export, fetch, frame, gate, markers, run, status
 from mlkit.errors import EXIT_GATE, EXIT_HELD_OUT, EXIT_INVALID, EXIT_OK, KitError
 
 
@@ -45,6 +45,11 @@ def _run(args) -> dict:
 def _export(args) -> dict:
     result = export.export(args.run, args.workdir, args.out, args.without_settings)
     return {"message": f"{result['items']} Items of {args.run} exported to {args.out}", **result}
+
+
+def _data_report(args) -> dict:
+    result = data_report.write(frame.load(args.frame), args.build, args.workdir)
+    return {"message": f"The {result['as_of']} training fold report is at {result['path']}", **result}
 
 
 def _decide(args) -> dict:
@@ -109,6 +114,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--frame", type=Path, default=Path("frame.yaml"), metavar="FRAME")
     run.add_argument("--build", type=Path, default=Path("build"), metavar="DIR")
     run.add_argument("--workdir", type=Path, default=Path("."), metavar="DIR", help="where preds/ and experiments/registry.jsonl live")
+
+    report = command("data-report", "write the declared training fold's HTML report to experiments/", _data_report)
+    report.add_argument("--frame", type=Path, default=Path("frame.yaml"), metavar="FRAME")
+    report.add_argument("--build", type=Path, default=Path("build"), metavar="DIR")
+    report.add_argument("--workdir", type=Path, default=Path("."), metavar="DIR")
 
     export = command("export", "write scores.csv, mapping.json and population.json of a counted run", _export)
     export.add_argument("--run", required=True, metavar="RUN_ID")

@@ -146,6 +146,10 @@ For each selected feature, the launcher ranks mature dev Items by that feature a
 
 For every evaluation date, the launcher selects only rows whose label window has closed by that date, using the same `trainable` rule as each fit. Before a feature screen, fit or score, it requires both training labels for each of the first three dev dates. If that requirement fails, the run refuses with `INITIAL_TRAINING_UNAVAILABLE`. A later evaluation date whose fold lacks either label is excluded for every method. The count appears in the run output and registry as `excluded_untrainable_dates`. An excluded date can still provide mature training rows for later dates. Null runs apply the same exclusion to their within-date permutations. Frames without the training section retain their legacy date selection.
 
+[D-230](https://github.com/chadlis/hypotrail/issues/75#issuecomment-7225276774) declares 2011-03-01 as the single fold described by `mlkit data-report`. It uses the early training-only rows and the earlier dev rows whose label windows have closed by that date. The inputs to `skrub.TableReport` are the as-of dates, built-in features and training labels from that fold. The standalone `experiments/training-table.html` stays in the kit's ignored runtime directory.
+
+The three baseline examples call `skrub.tabular_pipeline` with an explicit classifier for each counted fit. The dummy classifier learns the training prior. Logistic regression uses its declared iteration cap. Histogram gradient boosting disables its inner validation split with `early_stopping=False`, with its capacity and seed declared in its lone candidate. The existing recency reference stays available.
+
 An acknowledgement is a complete `kit-decision/1` line marked `HUMAN`, with the person's words, question "Acknowledge leakage screen for FEATURE in frame FRAME_DIGEST and build BUILD_DIGEST?" and option `acknowledge`. The screen uses the same dev inputs the launcher will score. Its raw-feature ranking can flag a suspicious association for review, with the existing null check still exercised when the run proceeds.
 
 ## 7. Driving the kit
