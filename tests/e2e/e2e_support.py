@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -68,10 +69,10 @@ def table(path: Path) -> list[dict]:
         return list(csv.DictReader(handle))
 
 
-def _stage_bytes(source: Path, name: str) -> bytes:
+def _stage_bytes(directory: int, name: str) -> bytes:
     refusal = f"{name} must be a regular development build file"
     try:
-        raw = read_build_artifact(source / name)
+        raw = read_build_artifact(Path(name), dir_fd=directory)
     except KitError:
         raise ValueError(refusal) from None
     if raw is None:
@@ -81,14 +82,28 @@ def _stage_bytes(source: Path, name: str) -> bytes:
 
 def stage_dev_workload(source: Path, scratch: Path) -> tuple[Path, Path]:
     """Supply the ranking CLI with an explicit, private copy of the development build."""
-    if source.is_symlink() or not source.is_dir():
-        raise ValueError("Use a regular development build directory")
-    build_bytes = _stage_bytes(source, "build.json")
-    build = json.loads(build_bytes)
-    development_files = ("items.csv", "references-dev.csv")
-    if set(build["files"]) != set(development_files):
-        raise ValueError("The development build must declare only items.csv and references-dev.csv")
-    snapshots = {name: _stage_bytes(source, name) for name in development_files}
+    refusal = "Use a regular development build directory"
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        expected = source.lstat()
+        if not stat.S_ISDIR(expected.st_mode) or source.resolve(strict=True) != source.absolute():
+            raise ValueError(refusal)
+        directory = os.open(source, flags)
+    except (OSError, RuntimeError):
+        raise ValueError(refusal) from None
+
+    try:
+        opened = os.fstat(directory)
+        if not stat.S_ISDIR(opened.st_mode) or not os.path.samestat(expected, opened):
+            raise ValueError(refusal)
+        build_bytes = _stage_bytes(directory, "build.json")
+        build = json.loads(build_bytes)
+        development_files = ("items.csv", "references-dev.csv")
+        if set(build["files"]) != set(development_files):
+            raise ValueError("The development build must declare only items.csv and references-dev.csv")
+        snapshots = {name: _stage_bytes(directory, name) for name in development_files}
+    finally:
+        os.close(directory)
 
     scratch.mkdir(mode=0o700)
     private_build = scratch / "build"

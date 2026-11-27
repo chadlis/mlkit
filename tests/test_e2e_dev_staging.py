@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from e2e import e2e_support
 from e2e.e2e_support import WORKLOAD, stage_dev_workload
 
 
@@ -87,5 +88,46 @@ def test_refuses_a_redirected_source_directory(tmp_path):
     redirected.symlink_to(actual, target_is_directory=True)
     with pytest.raises(ValueError, match="regular development build directory"):
         stage_dev_workload(redirected, tmp_path / "scratch")
+
+    assert not (tmp_path / "scratch").exists()
+
+
+def _synthetic_build(source):
+    source.mkdir(parents=True)
+    files = {"items.csv": b"synthetic items", "references-dev.csv": b"synthetic References"}
+    build = {"label_cutoff": "2011-12-10", "files": {name: _file_metadata(data) for name, data in files.items()}}
+    for name, content in {**files, "build.json": json.dumps(build).encode()}.items():
+        (source / name).write_bytes(content)
+    return files
+
+
+def test_all_build_reads_stay_with_the_original_opened_directory(tmp_path, monkeypatch):
+    source = tmp_path / "build"
+    files = _synthetic_build(source)
+    read = e2e_support.read_build_artifact
+
+    def replace_after_manifest(path, **kwargs):
+        content = read(path, **kwargs)
+        if path.name == "build.json":
+            source.rename(tmp_path / "displaced")
+            source.mkdir()
+            for name in files:
+                (source / name).write_bytes(b"synthetic replacement bytes")
+        return content
+
+    monkeypatch.setattr(e2e_support, "read_build_artifact", replace_after_manifest)
+    _, staged = stage_dev_workload(source, tmp_path / "scratch")
+
+    assert {name: (staged / name).read_bytes() for name in files} == files
+
+
+def test_refuses_an_aliased_source_directory_parent(tmp_path):
+    actual = tmp_path / "actual"
+    _synthetic_build(actual / "build")
+    alias = tmp_path / "alias"
+    alias.symlink_to(actual, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="regular development build directory"):
+        stage_dev_workload(alias / "build", tmp_path / "scratch")
 
     assert not (tmp_path / "scratch").exists()

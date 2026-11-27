@@ -53,7 +53,7 @@ hypotrail report --study STUDY --out report.html
 
 **The contract.** The export is `ml-scores/1`, and the builder's `items.csv` and References files are `ranking-items/1` and `ranking-reference/1`. They are owned by Hypotrail and copied in `contracts/ml-scores-1/` (D-172 on chadlis/hypotrail#75). The score file has the shape `import ml` already reads: a mapping with `row_id: item_id`, `y_pred: score` and `dataset_sha256` (the digest of `items.csv`), an Item ID `<entity_id>@<as_of>`, and a population of one Partition. Hypotrail's ranking Track accepts the format. The pinned development test stages the three verified build files in private scratch, initializes the Workload and runs the score exports through native Import, Assessment and Comparison. The published test result reports aggregate checks.
 
-What the Study records of the kit is what the mapping declares (`declared`) or what it cannot establish (`unknown`); nothing is `verified`.
+Claims about how the kit produced the scores are `declared` or `unknown`. The separate build verification checks the file bytes against their declared digests.
 
 ## 3. The wall
 
