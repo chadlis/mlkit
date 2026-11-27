@@ -1,14 +1,13 @@
-"""The committed gate on a clone of the kit: while a blocking question has no HUMAN answer, `mlkit run` exits 7 before it reads a build. Kit only; no Hypotrail."""
+"""The gate on a clone with no answers: while a blocking development question has no owner answer, `mlkit run` exits 7 before it reads a build. Kit only; no Hypotrail."""
 
 import json
 
-import pytest
-
-from e2e_support import gate_closed, kit_raw
+from e2e_support import clone, gate_closed, kit_raw
 
 
-def test_run_exits_7_while_the_committed_gate_is_closed(kit_clone):
-    if not gate_closed(kit_clone):
-        pytest.skip("the gate is open: the owner has answered its questions")
-    done = kit_raw("run", "--reference", "--json", cwd=kit_clone)
+def test_run_exits_7_while_the_development_gate_is_closed(tmp_path_factory):
+    work = clone(tmp_path_factory)
+    (work / "answers.yaml").write_text("answers: []\n", encoding="utf-8")
+    assert gate_closed(work)
+    done = kit_raw("run", "--reference", "--json", cwd=work)
     assert (done.returncode, json.loads(done.stdout)["code"]) == (7, "GATE_BLOCKED"), done.stdout

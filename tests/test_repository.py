@@ -88,7 +88,7 @@ def test_a_failed_download_is_its_own_blocked_job_and_the_end_to_end_job_is_then
     assert "pytest tests/e2e" in e2e_runs and "pytest" not in fetch_runs
 
 
-def test_a_closed_gate_is_a_green_job_with_a_blocked_warning_and_no_committed_file_answers_its_questions():
+def test_a_closed_phase_is_a_green_job_with_a_blocked_warning_and_one_answers_file():
     jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "e2e.yml").read_text(encoding="utf-8"))["jobs"]
     runs = "\n".join(step.get("run", "") for step in jobs["gate"]["steps"])
     notice = "blocked: the current phase awaits owner answers"
@@ -99,4 +99,3 @@ def test_a_closed_gate_is_a_green_job_with_a_blocked_warning_and_no_committed_fi
     assert "gate" not in str(jobs["e2e"].get("needs"))
     answers = [path for path in tracked() if path.endswith(("answers.yaml", "answers.yml"))]
     assert answers == ["answers.yaml"]
-    assert yaml.safe_load((ROOT / "answers.yaml").read_text(encoding="utf-8")) == {"answers": []}
