@@ -1,9 +1,9 @@
 """The conductor's marker files, `experiments/conductor/<conduct_id>.json` of the run directory (the `--workdir` of a command).
 
-`held` covers the conductor's loop: it writes the marker, the pid and start time of its process, when the loop starts, and
-removes it when the loop ends, on an error, SIGINT or SIGTERM too. While a marker names a live process, `mlkit decide --mark
+`held` is for the conductor's loop, which is not built yet: it writes the marker, the pid and start time of its process, when
+the block starts, and removes it when the block ends, on an error, SIGINT or SIGTERM too. While a marker names a live process, `mlkit decide --mark
 human` refuses, whatever `MLKIT_PROCESS` says. A marker whose process is gone is stale: it is reported and ignored. A marker
-that cannot be read refuses `HUMAN` rather than being ignored.
+that cannot be read, or a marker directory that is a file or cannot be listed, refuses `HUMAN` rather than being ignored.
 
 Like the process marker, this is a guard against an accidental `HUMAN` write, not a wall and not authentication. SIGKILL or a
 power loss leaves the marker, stale. A process can delete the file. A child that resets `MLKIT_CONDUCTOR_DIR` and gives
@@ -47,21 +47,35 @@ def _alive(pid: int) -> bool:
     return True
 
 
+def _unreadable(path: Path, reason: str) -> KitError:
+    return KitError("CONDUCTOR_MARKER_UNREADABLE", EXIT_INVALID, f"a conductor marker cannot be read, so HUMAN is refused: {path}: {reason}",
+                    {"marker": str(path)})
+
+
+def _listed(place: Path) -> list[Path]:
+    """The marker files of one directory. A missing directory holds none; one that is a file or cannot be listed is refused,
+    where a glob would read it as empty."""
+    try:
+        return [entry for entry in place.iterdir() if entry.name.endswith(".json")]
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        raise _unreadable(place, repr(error)) from None
+
+
 def _pid(marker: Path) -> int:
     try:
         pid = json.loads(marker.read_text(encoding="utf-8"))["pid"]
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError) as error:
-        raise KitError("CONDUCTOR_MARKER_UNREADABLE", EXIT_INVALID, f"a conductor marker cannot be read, so HUMAN is refused: {marker}: {error!r}",
-                       {"marker": str(marker)}) from None
+        raise _unreadable(marker, repr(error)) from None
     if type(pid) is not int or pid <= 0:
-        raise KitError("CONDUCTOR_MARKER_UNREADABLE", EXIT_INVALID, f"a conductor marker cannot be read, so HUMAN is refused: {marker}: "
-                       "the pid is not a positive integer", {"marker": str(marker)})
+        raise _unreadable(marker, "the pid is not a positive integer")
     return pid
 
 
 def read(workdir: Path) -> tuple[list[Path], list[Path]]:
     """The markers whose process is alive, and the stale ones. Reads only."""
-    found = sorted(marker for place in directories(workdir) for marker in place.glob("*.json"))
+    found = sorted(marker for place in directories(workdir) for marker in _listed(place))
     live = [marker for marker in found if _alive(_pid(marker))]
     return live, [marker for marker in found if marker not in live]
 

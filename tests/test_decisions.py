@@ -201,6 +201,33 @@ def test_a_conductor_marker_that_cannot_be_read_refuses_human_rather_than_being_
     assert log(kit) == []
 
 
+@pytest.mark.parametrize("place", ["run directory", "MLKIT_CONDUCTOR_DIR"])
+@pytest.mark.parametrize("kind", ["a file", "a directory that cannot be listed"])
+def test_a_marker_directory_that_is_a_file_or_cannot_be_listed_refuses_human_rather_than_reading_as_empty(kit, tmp_path, monkeypatch, place, kind):
+    if place == "run directory":
+        directory = kit["root"] / "experiments" / "conductor"
+    else:
+        directory = tmp_path / "conductor-elsewhere" / "experiments" / "conductor"
+        monkeypatch.setenv(markers.MARKER_VARIABLE, str(directory))
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "a file":
+        directory.write_text("not a directory\n", encoding="utf-8")
+    else:
+        directory.mkdir()
+        # Root lists any directory whatever its mode, so the refusal to list it is the operating system's answer, given here.
+        scandir = os.scandir
+
+        def refused(path="."):
+            if Path(path).resolve() == directory.resolve():
+                raise PermissionError(13, "Permission denied", str(path))
+            return scandir(path)
+
+        monkeypatch.setattr(os, "scandir", refused)
+    code, printed = human(kit)
+    assert (code, printed["code"]) == (2, "CONDUCTOR_MARKER_UNREADABLE"), printed
+    assert log(kit) == []
+
+
 def test_the_evaluator_entry_point_marks_its_process_so_neither_it_nor_a_child_can_write_human(kit, monkeypatch):
     assert evaluator.main(["build", "--lock", str(kit["root"] / "missing.json"), "--out", str(kit["root"] / "build")]) != 0
     assert os.environ.get(decisions.PROCESS_VARIABLE) == "evaluator"
