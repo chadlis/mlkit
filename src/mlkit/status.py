@@ -46,6 +46,9 @@ def describe(document: dict) -> str:
         mark = answer.get("mark", "unavailable").lower()
         result = "counted" if answer["counted"] else answer["why"]
         lines.append(f"{answer['question']}: {mark} ({result})")
-    lines.extend(f"{line['id']} {line['mark'].lower()}: {line['question']} -> {line['option']}"
-                 for line in document["decisions"])
+    for line in document["decisions"]:
+        label = line["mark"].lower()
+        if line["level"] == "human_unverified":
+            label += " (human_unverified)"
+        lines.append(f"{line['id']} {label}: {line['question']} -> {line['option']}")
     return "\n".join(lines)
