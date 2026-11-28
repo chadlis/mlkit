@@ -57,20 +57,27 @@ def _number(value) -> Decimal:
 
 def _verdict(frozen: frame.Frame, rule: frame.AcceptanceRule, report: dict) -> dict:
     try:
-        if type(report) is not dict or any(type(key) is not str for key in report):
+        if type(report) is not dict:
             raise ValueError
-        control, method = report["control_run"], report["interval_method"]
+        snapshot = report.copy()
+        if any(type(key) is not str for key in snapshot):
+            raise ValueError
+        control, method = snapshot["control_run"], snapshot["interval_method"]
         if (type(control) is not str or type(method) is not str or control != rule.control_run or method != rule.method
-                or _number(report["interval_level"]) != rule.level):
+                or _number(snapshot["interval_level"]) != rule.level):
             raise ValueError
-        delta, bounds = report["delta"], report["interval"]
+        delta, bounds = snapshot["delta"], snapshot["interval"]
         change = _number(delta) if delta is not None else None
-        usable, omitted = report["usable_resamples"], report["omitted_dates"]
+        usable, omitted = snapshot["usable_resamples"], snapshot["omitted_dates"]
         if type(usable) is not int or type(omitted) is not int or usable < 0 or omitted < 0:
             raise ValueError
         lower = None
         if bounds is not None:
-            if type(bounds) not in (list, tuple) or len(bounds) != 2 or usable == 0:
+            if type(bounds) not in (list, tuple) or usable == 0:
+                raise ValueError
+            # Validate and publish the same detached numeric interval.
+            bounds = tuple(bounds)
+            if len(bounds) != 2:
                 raise ValueError
             lower, upper = map(_number, bounds)
             if lower > upper:

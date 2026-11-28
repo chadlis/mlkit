@@ -208,6 +208,44 @@ def test_a_malformed_aggregate_cannot_publish_private_text(imitation, tmp_path):
     assert not publication.exists()
 
 
+@pytest.mark.parametrize("replacement", [-0.2, PROTECTED[2]], ids=["numeric_drift", "private_text"])
+def test_publication_uses_the_validated_snapshot_when_an_interval_alias_changes(imitation, tmp_path, monkeypatch, replacement):
+    checkout, source, ledger = imitation
+    interval = [0.001, 0.08]
+    evidence = aggregate(0.04, interval, 1000)
+    evidence["private"]["interval_alias"] = interval
+    load = frame.load
+    calculated = False
+
+    def calculate(*_):
+        nonlocal calculated
+        calculated = True
+        return evidence
+
+    def recheck(path):
+        current = load(path)
+        if calculated:
+            evidence["private"]["interval_alias"][0] = replacement
+            evidence["delta"] = replacement
+        return current
+
+    monkeypatch.setattr(frame, "load", recheck)
+    verdict = evaluator.adjudicate(checkout, source, ledger, tmp_path / "publication", calculate)
+    assert interval[0] == replacement
+    text = verdict.read_text(encoding="utf-8")
+    result = json.loads(text)
+    assert (result["verdict"], result["delta"], result["interval"]) == ("accepted", 0.04, [0.001, 0.08])
+    assert all(needle not in text for needle in PROTECTED)
+
+
+def test_a_numeric_tuple_is_a_valid_interval(imitation, tmp_path):
+    checkout, source, ledger = imitation
+    report = aggregate(0.04, (0.001, 0.08), 1000)
+    verdict = evaluator.adjudicate(checkout, source, ledger, tmp_path / "publication", lambda *_: report)
+    result = json.loads(verdict.read_text(encoding="utf-8"))
+    assert (result["verdict"], result["interval"]) == ("accepted", [0.001, 0.08])
+
+
 def test_an_interrupted_write_leaves_no_publishable_verdict(imitation, tmp_path, monkeypatch):
     checkout, source, ledger = imitation
     publication = tmp_path / "publication"
