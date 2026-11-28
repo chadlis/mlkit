@@ -260,24 +260,26 @@ def test_cite_prints_a_kit_citation_of_a_line_that_exists_at_the_cited_kit_commi
     assert cli("cite", "K-0002", "--workdir", kit["root"])[1]["code"] == "DECISION_UNKNOWN"
 
 
-def test_cite_in_text_mode_prints_the_citation_alone(kit):
+@pytest.mark.parametrize(("options", "level"), [(("--pull-request", PR), "pr"), ((), "human_unverified")])
+def test_cite_in_text_mode_prints_the_citation_alone(kit, options, level):
     git(kit["root"], "init", "-q")
-    assert human(kit, "--pull-request", PR)[0] == 0
+    assert human(kit, *options)[0] == 0
     git(kit["root"], "add", "decisions/log.jsonl")
     git(kit["root"], "commit", "-q", "-m", "the decision")
     done = subprocess.run([sys.executable, "-m", "mlkit.cli", "cite", "K-0001", "--workdir", str(kit["root"])], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
-    assert done.stdout == f"kit:chadlis/mlkit@{git(kit['root'], 'rev-parse', 'HEAD')}:decisions/log.jsonl#K-0001;mark=HUMAN;level=pr\n"
+    assert done.stdout == f"kit:chadlis/mlkit@{git(kit['root'], 'rev-parse', 'HEAD')}:decisions/log.jsonl#K-0001;mark=HUMAN;level={level}\n"
+    CITATION.validate(done.stdout.removesuffix("\n"))
 
 
 @pytest.mark.parametrize("mark, source, level", [
     ("HUMAN", {"pull_request": PR}, "pr"),
     ("HUMAN", {"stop": "STOP-r-0002", "pull_request": PR}, "pr"),
-    ("HUMAN", {"pull_request": "https://github.com/chadlis/mlkit/pull/12"}, "relayed"),
-    ("HUMAN", {"pull_request": "http://github.com/chadlis/mlkit/pull/12@fecebc54ef2c4dd7ff086c77b268800c25631737"}, "relayed"),
-    ("HUMAN", {"pull_request": PR + "0"}, "relayed"),
-    ("HUMAN", {"pull_request": PR.upper()}, "relayed"),
-    ("HUMAN", {"stop": "STOP-r-0002"}, "relayed"),
+    ("HUMAN", {"pull_request": "https://github.com/chadlis/mlkit/pull/12"}, "human_unverified"),
+    ("HUMAN", {"pull_request": "http://github.com/chadlis/mlkit/pull/12@fecebc54ef2c4dd7ff086c77b268800c25631737"}, "human_unverified"),
+    ("HUMAN", {"pull_request": PR + "0"}, "human_unverified"),
+    ("HUMAN", {"pull_request": PR.upper()}, "human_unverified"),
+    ("HUMAN", {"stop": "STOP-r-0002"}, "human_unverified"),
     ("PROXY", {"pull_request": PR}, "none"),
     ("PROXY", {"run": "r-0001"}, "none"),
 ])
@@ -288,3 +290,25 @@ def test_the_level_is_pr_only_for_a_human_line_citing_a_pull_request_in_the_adr_
 def test_no_line_stores_a_level(kit):
     assert proxy(kit)[0] == 0 and human(kit, "--pull-request", PR)[0] == 0
     assert all("level" not in line for line in log(kit))
+
+
+def test_status_distinguishes_human_unverified_from_relayed_without_rewriting_the_log(kit):
+    root = kit["root"]
+    (root / "questions.yaml").write_text("phases: []\n", encoding="utf-8")
+    assert human(kit)[0] == 0
+    assert decide(kit, "--mark", "relayed", "--words", WORDS,
+                  "--source", "https://example.org/test-comment", "--relayed-by", "Test relay")[0] == 0
+    original_log = (root / decisions.LOG).read_bytes()
+
+    code, result = cli("status", "--workdir", root, "--frame", ROOT / "frame.yaml")
+    assert code == 0, result
+    assert [(line["mark"], line["level"]) for line in result["details"]["decisions"]] == [
+        ("HUMAN", "human_unverified"), ("RELAYED", "relayed"),
+    ]
+    schema = json.loads((ROOT / "contracts/kit-status-1/status.schema.json").read_text(encoding="utf-8"))
+    jsonschema.validate(result["details"], schema)
+    command = [sys.executable, "-m", "mlkit.cli", "status", "--workdir", str(root), "--frame", str(ROOT / "frame.yaml")]
+    printed = subprocess.run(command, capture_output=True, text=True, check=True).stdout.splitlines()
+    assert any(line.startswith("K-0001 human (human_unverified): ") for line in printed)
+    assert any(line.startswith("K-0002 relayed: ") for line in printed)
+    assert (root / decisions.LOG).read_bytes() == original_log

@@ -116,15 +116,17 @@ def valid_human_line(line) -> bool:
 
 
 def level(line: dict) -> str:
-    """`pr` for a `HUMAN` line whose `source.pull_request` has the form of ADR 0006 in chadlis/hypotrail, `relayed` for any other
-    `HUMAN` line or a `RELAYED` line, `none` for a `PROXY` line. `pr` means cited and form-checked offline: the pull
-    request may not exist, or may not be merged at that commit."""
+    """Derive the citation level from the line's mark and source.
+
+    A HUMAN citation gets `pr` when its pull request has the form in Hypotrail ADR 0006. The check is offline.
+    Other HUMAN lines get `human_unverified`. RELAYED lines get `relayed` and PROXY lines get `none`.
+    """
     if line["mark"] == "RELAYED":
         return "relayed"
     if line["mark"] != "HUMAN":
         return "none"
     cited = line["source"].get("pull_request")
-    return "pr" if isinstance(cited, str) and PULL_REQUEST.fullmatch(cited) else "relayed"
+    return "pr" if isinstance(cited, str) and PULL_REQUEST.fullmatch(cited) else "human_unverified"
 
 
 def _source(workdir: Path, source: dict) -> dict:
