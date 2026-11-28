@@ -1,7 +1,4 @@
-"""The entry point of the evaluator job: the only place the held-out References are written (`docs/design.md`, "The wall").
-
-`python -m mlkit.evaluator build` builds as `mlkit build` does, with `references-held_out.csv`. The acceptance and reservation
-boundary is exercised with synthetic data; the protected workflow that would call it is separate."""
+"""The evaluator entry point and its one-reading reservation and acceptance rule."""
 
 import argparse
 import json
@@ -12,7 +9,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 
-from mlkit import build, decisions, frame, gate
+from mlkit import build, decisions, evaluator_context, frame, gate
 from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_INVALID, KitError
 
 
@@ -124,17 +121,44 @@ def adjudicate(workdir: Path, source: Path, ledger: Path, publication: Path,
 
 
 def main(argv: list[str] | None = None) -> int:
-    decisions.enter_process("evaluator")
     parser = argparse.ArgumentParser(prog="python -m mlkit.evaluator")
     commands = parser.add_subparsers(dest="command", required=True)
     held_out = commands.add_parser("build", help="build the panel with the held-out References")
-    held_out.add_argument("--lock", type=Path, default=Path("data.lock.json"))
-    held_out.add_argument("--data-dir", type=Path, default=Path("data"))
-    held_out.add_argument("--frame", type=Path, default=Path("frame.yaml"))
-    held_out.add_argument("--out", type=Path, required=True)
+    verify = commands.add_parser("verify", help="check the frozen evaluation inputs without reading the panel or reserving a reading")
+    read = commands.add_parser("read", help="read the protected Partition and publish its aggregate report")
+    for command in (held_out, verify, read):
+        command.add_argument("--lock", type=Path, default=Path("data.lock.json"))
+        command.add_argument("--data-dir", type=Path, default=Path("data"))
+        command.add_argument("--frame", type=Path, default=Path("frame.yaml"))
+        command.add_argument("--out", type=Path, required=True)
+        command.add_argument("--ledger", type=Path, required=command is not held_out)
+    for command in (verify, read):
+        command.add_argument("--workdir", type=Path, required=True)
+        command.add_argument("--hypotrail-checkout", type=Path, required=True)
+        command.add_argument("--candidate", required=True)
     args = parser.parse_args(argv)
     try:
-        build.build(args.lock, args.data_dir, frame.load(args.frame), args.out, held_out=True)
+        decisions.enter_process("evaluator")
+        evaluator_context.require()
+        if args.command == "build":
+            if args.ledger is None:
+                raise KitError("EVALUATION_LEDGER_UNAVAILABLE", EXIT_DATA, "the evaluator build requires a project ledger")
+            evaluator_context.require_outside_checkout(args.data_dir, args.out, args.ledger)
+            frozen = frame.load(args.frame)
+            _reserve(args.ledger, frozen.digest)
+            _verify_frame(args.frame, frozen.digest)
+            try:
+                build.build(args.lock, args.data_dir, frozen, args.out, held_out=True)
+            except Exception:
+                raise KitError("EVALUATION_CALCULATION_FAILED", EXIT_DATA, "the evaluator could not build the protected panel") from None
+        else:
+            from mlkit import evaluator_job
+
+            inputs = evaluator_job.preflight(args)
+            if args.command == "read":
+                _reserve(args.ledger, inputs.frame.digest)
+                _verify_frame(args.frame, inputs.frame.digest)
+                evaluator_job.read(args, inputs, _verdict, _verify_frame)
     except KitError as error:
         print(f"{error.code}: {error.message}", file=sys.stderr)
         return error.exit

@@ -6,9 +6,9 @@ It runs on a public twin only: Online Retail II, by Daqing Chen, from the UCI Ma
 
 ## Status
 
-Under construction. The builder, the frame, the reference run and the exporter run (chadlis/mlkit#3), and so do the launcher's pipelines, its exploration budget and its null run (chadlis/mlkit#4). The decision log with `decide` and `cite`, the stops with their exit 3 and exit 5, and the gate (chadlis/mlkit#5) run too. The guard of the conductor's marker file, which prevents both owner-word marks while a conductor runs (chadlis/mlkit#17), is in place; the conductor that will hold the file is not built yet. The roles, the conductor and the evaluator job do not run yet. The export follows the accepted `ml-scores/1` contract. The owner approved the development framing and training rules in D-216, D-217 and D-230/D-231 on chadlis/hypotrail#75. The pinned development test runs the scoring export through native Hypotrail Import, Assessment and Comparison.
+The builder, counted launcher, exporter, decision log, stops and gates run. The roles and conductor are planned. The export follows `ml-scores/1`, and the pinned development test runs a scoring export through native Hypotrail Import, Assessment and Comparison.
 
-**The gate opens development and evaluation.** Source-linked RELAYED records open `run`, `export` and `evaluate`. The one-reading reservation and acceptance verdict run in the synthetic evaluator rehearsal. The protected workflow is pending. Evidence ranks `HUMAN` > `RELAYED` > `PROXY`. A relay records the owner's exact words, their HTTPS source and the agent that copied them. It carries no authentication. `mlkit status` shows the mark of each answer.
+**The gate opens development and evaluation.** Source-linked RELAYED records open `run`, `export` and `evaluate`. The synthetic evaluator rehearsal runs the one-reading reservation, protected Hypotrail ranking evaluation and proxy verdict on a generated workbook. A real reading requires the owner's protected workflow. Evidence ranks `HUMAN` > `RELAYED` > `PROXY`. A relay records the owner's exact words, HTTPS source and the agent that copied them. `mlkit status` shows the mark of each answer.
 
 The launcher checks the reference rule and candidate pipelines against `features.yaml` and screens their features on mature dev Items before fitting or scoring. The committed frame sets `leakage.ratio_to_ceiling` to 0.95, so the refusal threshold is 95% of the mean per-date recall ceiling. The recorded owner answer opens the development gate alongside the four framing answers. A launch that uses a frame without the ratio exits 4 with `LEAKAGE_THRESHOLD_MISSING` after the gate opens. See the feature screen in `docs/design.md`.
 
@@ -33,12 +33,12 @@ Planned modules are marked "later".
   - `markers.py`: the conductor's marker file, `experiments/conductor/<conduct_id>.json`, which the conductor will hold over its loop; `held` removes it when the block ends, on an error or SIGTERM too.
   - `stops.py`: the stop files under `stops/`, open until a `HUMAN` decision cites them. The launcher fires them: null run outside chance, candidates changed between check and fit, too good, stagnation, budget reached.
   - `conductor.py` (later): the automatic loop, under budget.
-  - `evaluator.py`: the entry point for building held-out References and the reservation and acceptance boundary used by the synthetic rehearsal.
+  - `evaluator.py`, `evaluator_job.py`: the protected ranking entry point, reservation, acceptance rule and aggregate-only publication.
   - `export.py`: the score file per (entity, date) for Hypotrail.
 - `examples/`: pipelines the launcher runs; `second.py` is the end-to-end test's second candidate.
 - `tests/`: tests on small synthetic frames. The public relay-source check in CI is opt-in for local runs. Tests use no model calls.
 - `tests/e2e/`: the end-to-end tests with Hypotrail, run by `e2e.yml` only.
-- `.github/workflows/`: `ci.yml` (pytest), `e2e.yml` (the end-to-end tests against the Hypotrail commit of `hypotrail.pin`) and, later, `evaluator.yml` (manual, in a protected environment). In `e2e.yml` the twin is downloaded by its own `fetch` job. If UCI cannot be reached, that job fails with "blocked: UCI download failed" and the `e2e` job shows as skipped, so a download outage is never read as a test result.
+- `.github/workflows/`: `ci.yml` (pytest), `e2e.yml` (the end-to-end tests against the Hypotrail commit of `hypotrail.pin`) and `evaluator.yml` (owner dispatch in a protected environment). The development twin download has its own `fetch` job, whose failure blocks the dependent tests.
 - `decisions/log.jsonl`: the kit's decision log (`kit-decision/1`), appended by `mlkit decide`.
 - `data.lock.json`, `frame.yaml`: the twin's source and digests, and the task.
 - `questions.yaml`, `answers.yaml`: the gate's questions by phase and pointers to the owner's recorded answers.

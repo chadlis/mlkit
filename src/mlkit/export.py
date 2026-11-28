@@ -10,8 +10,8 @@ import io
 import json
 from pathlib import Path
 
-from mlkit import gate
-from mlkit.errors import EXIT_INVALID, KitError
+from mlkit import evaluator_context, gate
+from mlkit.errors import EXIT_HELD_OUT, EXIT_INVALID, KitError
 from mlkit.run import registry_lines
 
 def _model(line: dict) -> str:
@@ -22,12 +22,18 @@ def _refused(code: str, message: str, run_id: str) -> KitError:
     return KitError(code, EXIT_INVALID, message, {"run_id": run_id})
 
 
-def export(run_id: str, workdir: Path, out: Path, without_settings: bool = False) -> dict:
-    gate.require(workdir, "export")
+def export(run_id: str, workdir: Path, out: Path, without_settings: bool = False, *, held_out: bool = False) -> dict:
+    if held_out:
+        evaluator_context.require()
+    else:
+        gate.require(workdir, "export")
     lines = [line for line in registry_lines(workdir) if line["run_id"] == run_id]
     if not lines:
         raise _refused("RUN_NOT_COUNTED", f"{run_id} is not in the registry: only a counted run is exported", run_id)
     line = lines[-1]
+    partition = "held_out" if held_out else "dev"
+    if line.get("partition", "dev") != partition:
+        raise KitError("HELD_OUT_REFUSED", EXIT_HELD_OUT, "the export must use the run's Partition")
     if line["status"] == "refused":
         raise _refused("RUN_REFUSED", f"{run_id} was refused ({line.get('code')}): only a counted run is exported", run_id)
     if line["status"] != "counted":
@@ -37,7 +43,7 @@ def export(run_id: str, workdir: Path, out: Path, without_settings: bool = False
         raise _refused("PREDS_CHANGED", f"{line['preds']} is not the file {run_id} wrote", run_id)
     with gzip.open(preds, "rt", encoding="utf-8", newline="") as handle:
         rows = [(f"{row['entity_id']}@{row['as_of']}", row["score"]) for row in csv.DictReader(handle)
-                if row["window"] == "dev" and row["mature"] == "true"]
+                if row["window"] == partition and row["mature"] == "true"]
     mapping = {"row_id": "item_id", "y_pred": "score", "dataset_sha256": line["dataset_sha256"], "model": _model(line),
                "generated_at": line["time"], "historical_protocol": "none", "tool_use": "none"}
     if not without_settings:

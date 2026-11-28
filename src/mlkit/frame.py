@@ -106,9 +106,9 @@ def _invalid(path: Path, why: str) -> KitError:
     return KitError("FRAME_INVALID", EXIT_INVALID, f"{path}: {why}", {"frame": str(path)})
 
 
-def load(path: Path) -> Frame:
+def load(path: Path, *, content: bytes | None = None) -> Frame:
     try:
-        values = yaml.safe_load(path.read_text(encoding="utf-8"))
+        values = yaml.safe_load(path.read_text(encoding="utf-8") if content is None else content.decode("utf-8"))
     except (OSError, yaml.YAMLError) as error:
         raise _invalid(path, f"not readable as YAML ({error})") from None
     try:

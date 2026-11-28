@@ -8,8 +8,7 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from mlkit import evaluator
-from twin import Line, T, build, make_twin, sha256
+from twin import Line, T, build, evaluator_build, evaluator_cli, make_twin, sha256
 
 
 def table(path):
@@ -81,8 +80,7 @@ def test_the_declared_cleaning_rules_drop_lines_without_a_customer_and_the_repea
 
 def test_an_item_past_the_cutoff_is_immature_has_no_partition_and_is_in_no_references_file(twin):
     assert build(twin)[0] == 0
-    assert evaluator.main(["build", "--lock", str(twin["lock"]), "--data-dir", str(twin["data"]),
-                           "--frame", str(twin["frame"]), "--out", str(twin["root"] / "job")]) == 0
+    assert evaluator_build(twin, twin["root"] / "job").returncode == 0
     items = table(twin["build"] / "items.csv")
     immature = {row["item_id"] for row in items if row["mature"] == "false"}
     assert {row["as_of"] for row in items if row["mature"] == "false"} == {"2011-05-01", "2011-06-01"}
@@ -140,10 +138,27 @@ def test_the_held_out_references_are_refused_outside_the_evaluator_entry_point(t
     assert not list(twin["root"].rglob("references-held_out.csv"))
 
 
+def test_local_evaluator_build_refuses_before_opening_the_lock_or_frame(twin):
+    missing = twin["root"] / "missing"
+    done = evaluator_cli("build", "--lock", missing, "--frame", missing, "--out", missing, job=False)
+    assert done.returncode == 9
+    assert done.stderr.startswith("HELD_OUT_REFUSED:")
+    assert not missing.exists()
+
+
+def test_evaluator_build_refuses_a_second_run_before_reading_the_workbook(twin):
+    assert evaluator_build(twin, twin["root"] / "first").returncode == 0
+    twin["lock"].unlink()
+    second = twin["root"] / "second"
+    done = evaluator_build(twin, second)
+    assert done.returncode == 8
+    assert done.stderr.startswith("EVALUATION_READING_SPENT:")
+    assert not second.exists()
+
+
 def test_the_evaluator_entry_point_writes_the_held_out_references(twin):
     job = twin["root"] / "job"
-    assert evaluator.main(["build", "--lock", str(twin["lock"]), "--data-dir", str(twin["data"]),
-                           "--frame", str(twin["frame"]), "--out", str(job)]) == 0
+    assert evaluator_build(twin, job).returncode == 0
     labels = {row["item_id"]: row["label"] for row in table(job / "references-held_out.csv")}
     assert labels["10007@2011-04-01"] == "1" and len(labels) == 7
     reference_file = job / "references-held_out.csv"

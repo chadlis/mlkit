@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from mlkit import fetch, xlsx
+from mlkit import evaluator_context, fetch, xlsx
 from mlkit.errors import EXIT_DATA, KitError
 from mlkit.frame import Frame
 
@@ -213,6 +213,8 @@ def _write_training(out: Path, purchases: dict[str, Purchases], frame: Frame) ->
 
 def build(lock_path: Path, data_dir: Path, frame: Frame, out: Path, held_out: bool = False) -> dict:
     """Writes `items.csv`, `features.csv`, `references-dev.csv` (and `references-held_out.csv` with `held_out`) and `build.json`."""
+    if held_out:
+        evaluator_context.require()
     if frame.training_only:
         _build_file_status(out / TRAINING_FILE)
     source = fetch.read_lock(lock_path)
