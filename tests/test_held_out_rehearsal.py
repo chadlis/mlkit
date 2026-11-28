@@ -1,6 +1,7 @@
 """Exercise the evaluator with synthetic aggregate inputs behind an imitated job boundary."""
 
 import json
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
@@ -102,13 +103,39 @@ def test_a_changed_frame_digest_is_refused_after_reserving_and_before_publicatio
     assert not published.exists()
 
 
-def test_a_failure_after_reservation_still_spends_the_reading(imitation, tmp_path):
+def test_an_unreadable_frame_after_reservation_is_refused_as_changed(imitation, tmp_path):
     checkout, source, ledger = imitation
-    def failed_read(*_):
-        raise KitError("SYNTHETIC_JOB_FAILURE", 6, "the imitated job failed")
+    publication = tmp_path / "publication"
 
-    with pytest.raises(KitError, match="the imitated job failed"):
-        evaluator.adjudicate(checkout, source, ledger, tmp_path / "first", failed_read)
+    def break_frame(*_):
+        assert (ledger / "reading.json").is_file()
+        source.write_bytes(b"\xff")
+        return aggregate(0.05, [0.001, 0.08], 1000)
+
+    with pytest.raises(KitError) as refused:
+        evaluator.adjudicate(checkout, source, ledger, publication, break_frame)
+    assert (refused.value.exit, refused.value.code) == (2, "EVALUATION_FRAME_CHANGED")
+    assert not publication.exists()
+
+
+@pytest.mark.parametrize("kit_error", [True, False])
+def test_a_failure_after_reservation_is_private_and_still_spends_the_reading(imitation, tmp_path, kit_error):
+    checkout, source, ledger = imitation
+    publication = tmp_path / "first"
+
+    def failed_read(*_):
+        if kit_error:
+            raise KitError("SYNTHETIC_JOB_FAILURE", 6, PROTECTED[0], {"reference": PROTECTED[2]})
+        raise RuntimeError(PROTECTED[1])
+
+    with pytest.raises(KitError) as failed:
+        evaluator.adjudicate(checkout, source, ledger, publication, failed_read)
+    error = failed.value
+    assert (error.exit, error.code, error.message, error.details) == (
+        6, "EVALUATION_CALCULATION_FAILED", "the evaluator could not produce an aggregate report", {},
+    )
+    assert all(needle not in "".join(traceback.format_exception(error)) for needle in PROTECTED)
+    assert not publication.exists()
     with pytest.raises(KitError) as refused:
         evaluator.adjudicate(checkout, source, ledger, tmp_path / "second",
                              lambda *_: pytest.fail("the failed job's reading was reused"))
@@ -146,3 +173,38 @@ def test_an_aggregate_must_match_the_framed_interval(imitation, tmp_path, field,
         evaluator.adjudicate(checkout, source, ledger, publication, lambda *_: report)
     assert (refused.value.exit, refused.value.code) == (6, "EVALUATION_AGGREGATE_INVALID")
     assert not publication.exists()
+
+
+def test_a_malformed_aggregate_cannot_publish_private_text(imitation, tmp_path):
+    checkout, source, ledger = imitation
+    publication = tmp_path / "publication"
+
+    class PrivateReport(dict):
+        def __getitem__(self, key):
+            raise RuntimeError(PROTECTED[0])
+
+    with pytest.raises(KitError) as refused:
+        evaluator.adjudicate(checkout, source, ledger, publication, lambda *_: PrivateReport())
+    assert (refused.value.exit, refused.value.code) == (6, "EVALUATION_AGGREGATE_INVALID")
+    assert all(needle not in "".join(traceback.format_exception(refused.value)) for needle in PROTECTED)
+    assert not publication.exists()
+
+
+def test_an_interrupted_write_leaves_no_publishable_verdict(imitation, tmp_path, monkeypatch):
+    checkout, source, ledger = imitation
+    publication = tmp_path / "publication"
+    real_write = Path.write_text
+
+    def interrupted(path, text, *args, **kwargs):
+        if path.name == "verdict.json":
+            real_write(path, text[:12], *args, **kwargs)
+            raise OSError(PROTECTED[2])
+        return real_write(path, text, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", interrupted)
+    with pytest.raises(KitError) as refused:
+        evaluator.adjudicate(checkout, source, ledger, publication,
+                             lambda *_: aggregate(0.05, [0.001, 0.08], 1000))
+    assert (refused.value.exit, refused.value.code) == (6, "EVALUATION_PUBLICATION_FAILED")
+    assert all(needle not in "".join(traceback.format_exception(refused.value)) for needle in PROTECTED)
+    assert not publication.exists() or not list(publication.iterdir())

@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
@@ -37,7 +38,7 @@ def _reserve(ledger: Path, digest: str) -> None:
 def _verify_frame(source: Path, digest: str) -> None:
     try:
         matches = frame.load(source).digest == digest
-    except KitError:
+    except (KitError, UnicodeDecodeError):
         matches = False
     if not matches:
         raise KitError("EVALUATION_FRAME_CHANGED", EXIT_INVALID,
@@ -55,7 +56,10 @@ def _number(value) -> Decimal:
 
 def _verdict(frozen: frame.Frame, rule: frame.AcceptanceRule, report: dict) -> dict:
     try:
-        if (report["control_run"] != rule.control_run or report["interval_method"] != rule.method
+        if type(report) is not dict or any(type(key) is not str for key in report):
+            raise ValueError
+        control, method = report["control_run"], report["interval_method"]
+        if (type(control) is not str or type(method) is not str or control != rule.control_run or method != rule.method
                 or _number(report["interval_level"]) != rule.level):
             raise ValueError
         delta, bounds = report["delta"], report["interval"]
@@ -65,7 +69,7 @@ def _verdict(frozen: frame.Frame, rule: frame.AcceptanceRule, report: dict) -> d
             raise ValueError
         lower = None
         if bounds is not None:
-            if not isinstance(bounds, (list, tuple)) or len(bounds) != 2 or usable == 0:
+            if type(bounds) not in (list, tuple) or len(bounds) != 2 or usable == 0:
                 raise ValueError
             lower, upper = map(_number, bounds)
             if lower > upper:
@@ -91,13 +95,22 @@ def adjudicate(workdir: Path, source: Path, ledger: Path, publication: Path,
     rule = frame.acceptance(frozen)
     _reserve(ledger, frozen.digest)
     _verify_frame(source, frozen.digest)
-    result = _verdict(frozen, rule, calculate(frozen, rule))
-    _verify_frame(source, frozen.digest)
     try:
-        publication.mkdir(mode=0o700)
-        path = publication / "verdict.json"
-        path.write_text(json.dumps(result, allow_nan=False, sort_keys=True) + "\n", encoding="utf-8")
-    except OSError:
+        report = calculate(frozen, rule)
+    except Exception:
+        raise KitError("EVALUATION_CALCULATION_FAILED", EXIT_DATA,
+                       "the evaluator could not produce an aggregate report") from None
+    result = _verdict(frozen, rule, report)
+    _verify_frame(source, frozen.digest)
+    path = publication / "verdict.json"
+    try:
+        # Keep interrupted writes outside the publication directory.
+        with tempfile.TemporaryDirectory(prefix=".verdict-", dir=publication.parent) as scratch:
+            staged = Path(scratch) / path.name
+            staged.write_text(json.dumps(result, allow_nan=False, sort_keys=True) + "\n", encoding="utf-8")
+            publication.mkdir(mode=0o700)
+            staged.replace(path)
+    except (OSError, ValueError):
         raise KitError("EVALUATION_PUBLICATION_FAILED", EXIT_DATA, "the aggregate verdict could not be saved") from None
     return path
 
