@@ -8,7 +8,7 @@ It runs on a public twin only: Online Retail II, by Daqing Chen, from the UCI Ma
 
 The builder, counted launcher, exporter, decision log, stops and gates run. The roles and conductor are planned. The export follows `ml-scores/1`, and the pinned development test runs a scoring export through native Hypotrail Import, Assessment and Comparison.
 
-**The gate opens development and evaluation.** Source-linked RELAYED records open `run`, `export` and `evaluate`. The synthetic evaluator rehearsal runs the one-reading reservation, protected Hypotrail ranking evaluation and proxy verdict on a generated workbook. A real reading requires the owner's protected workflow. Evidence ranks `HUMAN` > `RELAYED` > `PROXY`. A relay records the owner's exact words, HTTPS source and the agent that copied them. `mlkit status` shows the mark of each answer.
+**The gate opens development and evaluation.** Source-linked RELAYED records open `run`, `export` and `evaluate`. The owner dispatches and approves the `held-out` evaluator on `main`. The job reserves the single reading before opening protected data and keeps the reservation after a failure. It publishes an aggregate report and a PROXY verdict for the owner's review. The pinned rehearsal uses synthetic inputs. Evidence ranks `HUMAN` > `RELAYED` > `PROXY`. A relay cites the owner's exact words and HTTPS source. `mlkit status` shows each answer's mark.
 
 The launcher checks the reference rule and candidate pipelines against `features.yaml` and screens their features on mature dev Items before fitting or scoring. The committed frame sets `leakage.ratio_to_ceiling` to 0.95, so the refusal threshold is 95% of the mean per-date recall ceiling. The recorded owner answer opens the development gate alongside the four framing answers. A launch that uses a frame without the ratio exits 4 with `LEAKAGE_THRESHOLD_MISSING` after the gate opens. See the feature screen in `docs/design.md`.
 
@@ -33,12 +33,20 @@ Planned modules are marked "later".
   - `markers.py`: the conductor's marker file, `experiments/conductor/<conduct_id>.json`, which the conductor will hold over its loop; `held` removes it when the block ends, on an error or SIGTERM too.
   - `stops.py`: the stop files under `stops/`, open until a `HUMAN` decision cites them. The launcher fires them: null run outside chance, candidates changed between check and fit, too good, stagnation, budget reached.
   - `conductor.py` (later): the automatic loop, under budget.
+<<<<<<< HEAD
   - `evaluator.py`, `evaluator_job.py`: the protected ranking entry point, reservation, acceptance rule and aggregate-only publication.
+=======
+  - `evaluator.py`: the protected ranking evaluator and its synthetic rehearsal.
+>>>>>>> 85f9582 (Gate and reserve the protected ranking workflow)
   - `export.py`: the score file per (entity, date) for Hypotrail.
 - `examples/`: pipelines the launcher runs; `second.py` is the end-to-end test's second candidate.
 - `tests/`: tests on small synthetic frames. The public relay-source check in CI is opt-in for local runs. Tests use no model calls.
 - `tests/e2e/`: the end-to-end tests with Hypotrail, run by `e2e.yml` only.
+<<<<<<< HEAD
 - `.github/workflows/`: `ci.yml` (pytest), `e2e.yml` (the end-to-end tests against the Hypotrail commit of `hypotrail.pin`) and `evaluator.yml` (owner dispatch in a protected environment). The development twin download has its own `fetch` job, whose failure blocks the dependent tests.
+=======
+- `.github/workflows/`: `ci.yml` (pytest), `e2e.yml` (end-to-end tests against `hypotrail.pin`) and `evaluator.yml` (owner dispatch in the protected environment). An unavailable UCI download blocks `e2e.yml` before its twin-dependent tests run.
+>>>>>>> 85f9582 (Gate and reserve the protected ranking workflow)
 - `decisions/log.jsonl`: the kit's decision log (`kit-decision/1`), appended by `mlkit decide`.
 - `data.lock.json`, `frame.yaml`: the twin's source and digests, and the task.
 - `questions.yaml`, `answers.yaml`: the gate's questions by phase and pointers to the owner's recorded answers.
