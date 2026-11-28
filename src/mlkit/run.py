@@ -20,7 +20,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from mlkit import frame as frames
-from mlkit import evaluator_context, features, gate, stops
+from mlkit import evaluator_context, evaluator_sandbox, features, gate, stops
 from mlkit.build import TRAINING_FILE, read_build_artifact
 from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_FEATURE, EXIT_HELD_OUT, EXIT_INVALID, EXIT_OPEN_STOP, EXIT_STOP, KitError
 
@@ -412,16 +412,6 @@ def _check_open_stops(workdir: Path) -> None:
                        {"open_stops": blocking})
 
 
-def _evaluator_pipeline_scores(candidate, declaration, names, rows, examples, horizon):
-    module = _load_pipeline(candidate)
-    actual_names = getattr(module, "FEATURES", features.BUILD_FEATURES)
-    if not isinstance(actual_names, (list, tuple)) or tuple(actual_names) != names:
-        raise KitError("FEATURES_CHANGED", EXIT_FEATURE, "the imported feature declaration differs from the screened declaration")
-    if getattr(module, "CANDIDATES", [{}]) != declaration:
-        raise KitError("CANDIDATES_CHANGED", EXIT_STOP, "the Candidate differs from its frozen declaration")
-    return _pipeline_scores(module, declaration[0], rows, examples, horizon)
-
-
 def launch_evaluator(frozen: frames.Frame, build_dir: Path, workdir: Path, private: Path, candidate: Path) -> tuple[str, str, int]:
     """Count and score the frozen reference and candidate on one shared held-out population.
 
@@ -462,7 +452,7 @@ def launch_evaluator(frozen: frames.Frame, build_dir: Path, workdir: Path, priva
               "time": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "dataset_sha256": _build_digest(report["files"]["items.csv"])}
     for run_id, kind, scores in (
         (control_id, "reference", [-row["recency_days"] for row in control]),
-        (candidate_id, "pipeline", _evaluator_pipeline_scores(candidate, declaration, names, rows, examples, frozen.horizon)),
+        (candidate_id, "pipeline", evaluator_sandbox.score(candidate, declaration, names, rows, examples, frozen.horizon)),
     ):
         preds = preds_dir / f"{run_id}.csv.gz"
         preds.write_bytes(_preds_bytes([

@@ -22,11 +22,14 @@ SOURCE = "https://github.com/chadlis/hypotrail/issues/75#issuecomment-7235501369
 SCHEMA = Path("contracts/kit-aggregate-1/aggregate.schema.json")
 SCORE = "0.819127349874"
 PIPELINE = '''\
+import os
+
 FEATURES = ["recency_days"]
 CANDIDATES = [{}]
 
 
 def fit(train, params):
+    assert "MLKIT_SYNTHETIC_EVALUATOR_PARENT" not in os.environ
     assert train and all(row["as_of"] < "2011-04-01" for row in train)
 
 
@@ -65,7 +68,10 @@ def reading(tmp_path, request):
 def test_evaluator_reports_an_aggregate_and_proxy_then_refuses_a_second_reading(reading, tmp_path):
     twin, args, commit, _ = reading
     public = tmp_path / "public"
-    run = evaluator_cli(*args, "--out", public, env={"GITHUB_SHA": commit})
+    run = evaluator_cli(
+        *args, "--out", public,
+        env={"GITHUB_SHA": commit, "MLKIT_SYNTHETIC_EVALUATOR_PARENT": "synthetic parent process marker"},
+    )
     assert run.returncode == 0, (run.returncode, run.stderr)
     assert {file.name for file in public.iterdir()} == {"aggregate.json", "aggregate.md", "review.json"}
     aggregate = json.loads((public / "aggregate.json").read_text(encoding="utf-8"))
