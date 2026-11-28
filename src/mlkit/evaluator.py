@@ -38,7 +38,8 @@ def _reserve(ledger: Path, digest: str) -> None:
 def _verify_frame(source: Path, digest: str) -> None:
     try:
         matches = frame.load(source).digest == digest
-    except (KitError, UnicodeDecodeError):
+    except Exception:
+        # Any failure to decode, parse or canonicalize a replay prevents verification after reservation.
         matches = False
     if not matches:
         raise KitError("EVALUATION_FRAME_CHANGED", EXIT_INVALID,

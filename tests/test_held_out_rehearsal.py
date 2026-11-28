@@ -103,13 +103,31 @@ def test_a_changed_frame_digest_is_refused_after_reserving_and_before_publicatio
     assert not published.exists()
 
 
-def test_an_unreadable_frame_after_reservation_is_refused_as_changed(imitation, tmp_path):
+def test_a_formatting_only_frame_edit_keeps_its_reserved_digest(imitation, tmp_path):
+    checkout, source, ledger = imitation
+
+    def reformat(*_):
+        text = source.read_text(encoding="utf-8")
+        source.write_text(text.replace("horizon_days: 30", "horizon_days:    30  # synthetic horizon"), encoding="utf-8")
+        return aggregate(0.05, [0.001, 0.08], 1000)
+
+    verdict = evaluator.adjudicate(checkout, source, ledger, tmp_path / "publication", reformat)
+    report = json.loads(verdict.read_text(encoding="utf-8"))
+    assert (report["verdict"], report["frame_digest"]) == ("accepted", frame.load(source).digest)
+
+
+@pytest.mark.parametrize("content", [
+    b"\xff",
+    FRAME.replace("horizon_days: 30", "horizon_days: 99999999999999999999").encode(),
+    (FRAME + "cyclic: &cycle {again: *cycle}\n").encode(),
+], ids=["non_utf8", "overflow", "recursive_yaml"])
+def test_an_unreadable_frame_after_reservation_is_refused_as_changed(imitation, tmp_path, content):
     checkout, source, ledger = imitation
     publication = tmp_path / "publication"
 
     def break_frame(*_):
         assert (ledger / "reading.json").is_file()
-        source.write_bytes(b"\xff")
+        source.write_bytes(content)
         return aggregate(0.05, [0.001, 0.08], 1000)
 
     with pytest.raises(KitError) as refused:
