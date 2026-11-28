@@ -15,3 +15,11 @@ answers:
   decision: K-0011
 - question: training-only-dates
   decision: K-0012
+- question: modelling-budget-and-stops
+  decision: K-0013
+- question: evaluation-held-out-dates
+  decision: K-0014
+- question: evaluation-single-reading
+  decision: K-0015
+- question: evaluation-acceptance-rule
+  decision: K-0016

@@ -69,6 +69,8 @@ Claims about how the kit produced the scores are `declared` or `unknown`. The se
 
 Hypotrail's References (the labels it scores against) are read by Hypotrail only; on held-out dates, only inside the evaluator job.
 
+The held-out dates from 1 June to 1 September 2011 exclude the end-of-year peak. [Owner decision](https://github.com/chadlis/hypotrail/issues/75#issuecomment-7235501369)
+
 **What holds, and what does not.**
 - The launcher and the roles refuse held-out files by path and by digest: a refusal in code, testable. It is a guard, not a wall: a process with a terminal can read any file it can reach.
 - On the twin, the whole dataset is public. The kit demonstrates the pattern; it protects nothing that is not already public.
@@ -109,7 +111,7 @@ Hypotrail's References (the labels it scores against) are read by Hypotrail only
 In `frame.yaml`, so any change gives a new frame digest and goes through a pull request:
 
 - **exploration budget**: the number of candidate comparisons allowed on the dev windows. A run that tunes compares several candidates and is counted for all of them. The count is checked before fitting: a run that would overshoot is refused and recorded, not started.
-- **held-out readings**: the number of evaluator readings allowed on the held-out dates (one by default). After a first reading, the acceptance rule cannot change, and a later reading must be of a candidate that existed before the first.
+- **held-out reading**: one reservation for the project, recorded before the job reads protected inputs. The reservation binds the frame digest and remains spent on failure. A later reading exits 8. [Owner decision](https://github.com/chadlis/hypotrail/issues/75#issuecomment-7235501369)
 - **compute ceiling**: wall-clock seconds and runs per conductor cycle.
 
 ## 6. The stops
@@ -131,6 +133,8 @@ The launcher's exit codes, after the ancestor kit:
 Every command prints, with `--json`, one object `{"ok", "code", "exit", "message", "details"}`. An exit number means something only with its repository: a reader of several repositories reads the `code`.
 
 The thresholds are in `frame.yaml` (`stops`): a counted run is too good when its mean recall reaches a share of the mean ceiling min(1, k/P), stagnation fires after N counted runs without a minimum gain over the best, and the run that spends the last comparison of the budget stops. A fired stop rule writes `stops/STOP-<run>.json` with its rule and run. A stop is resumed only by a `HUMAN` decision that cites it. Its `source.stop` names the stop. The null run (permuted target) must score at chance; if it does not, the pipeline learns from noise and the run stops.
+
+Stagnation signals that exploration should stop. Improvement needs separate evidence. [Owner decision](https://github.com/chadlis/hypotrail/issues/75#issuecomment-7235501369)
 
 ### Pre-fit feature screen
 
@@ -165,6 +169,14 @@ An acknowledgement is a complete `kit-decision/1` line marked `HUMAN`, with the 
 **Automatic.** The conductor runs alone: it asks the roles for candidates, runs them through the launcher within the budget, records each rule-based choice as `PROXY`, and parks on any stop, gate, budget limit or reserved decision. It never reads held-out data and never starts the evaluator job. When the person returns, the agent guide reads the registry and the log and tells what happened: runs spent, `PROXY` decisions, parked stops, what waits for them. The guide does not iterate in this mode.
 
 **The held-out reading**, in both modes, is the evaluator job, started by a person.
+
+### Acceptance and the evaluator rehearsal
+
+The gate now opens `evaluate`. The committed `acceptance` in `frame.yaml` declares `r-0001` as Control. Acceptance requires the lower bound of the 95% M2 paired entity bootstrap interval for Candidate minus Control recall to exceed zero, and the observed delta to reach 0.01. An unavailable interval gives `keep_control`. [Owner decision](https://github.com/chadlis/hypotrail/issues/75#issuecomment-7235501369)
+
+The synthetic rehearsal uses `evaluator.adjudicate` with generated aggregate inputs and a shared project ledger directory. The adjudicator persists `reading.json` before invoking the job's calculation, verifies the frame digest before the calculation and publication, and writes a `verdict.json` limited to the verdict, delta, interval, usable resamples, omitted dates, Control run and frame digest. The simulated second runner shares the ledger and exits 8 before entering the calculation. Run it with `uv run --locked pytest -q tests/test_held_out_rehearsal.py`.
+
+Production dispatch remains pending in [K6](https://github.com/chadlis/mlkit/issues/8). It requires the protected calculation and a dedicated persistent reservation store shared across runners. The rehearsal exercises the boundary with temporary fixtures and uses a verdict artifact separate from the K6 aggregate contract.
 
 ## Open questions
 

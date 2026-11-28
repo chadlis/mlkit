@@ -8,7 +8,7 @@ It runs on a public twin only: Online Retail II, by Daqing Chen, from the UCI Ma
 
 Under construction. The builder, the frame, the reference run and the exporter run (chadlis/mlkit#3), and so do the launcher's pipelines, its exploration budget and its null run (chadlis/mlkit#4). The decision log with `decide` and `cite`, the stops with their exit 3 and exit 5, and the gate (chadlis/mlkit#5) run too. The guard of the conductor's marker file, which prevents both owner-word marks while a conductor runs (chadlis/mlkit#17), is in place; the conductor that will hold the file is not built yet. The roles, the conductor and the evaluator job do not run yet. The export follows the accepted `ml-scores/1` contract. The owner approved the development framing and training rules in D-216, D-217 and D-230/D-231 on chadlis/hypotrail#75. The pinned development test runs the scoring export through native Hypotrail Import, Assessment and Comparison.
 
-**The development gate is open.** The framing, leakage and training answers have source-linked RELAYED records in `answers.yaml`. They open `mlkit run` and `mlkit export`. The remaining modelling and evaluation questions still block evaluation. Evidence ranks `HUMAN` > `RELAYED` > `PROXY`. A relay records the owner's exact words, their HTTPS source and the agent that copied them. It carries no authentication. `mlkit status` shows the mark of each answer.
+**The gate opens development and evaluation.** Source-linked RELAYED records open `run`, `export` and `evaluate`. The one-reading reservation and acceptance verdict run in the synthetic evaluator rehearsal. The protected workflow is pending. Evidence ranks `HUMAN` > `RELAYED` > `PROXY`. A relay records the owner's exact words, their HTTPS source and the agent that copied them. It carries no authentication. `mlkit status` shows the mark of each answer.
 
 The launcher checks the reference rule and candidate pipelines against `features.yaml` and screens their features on mature dev Items before fitting or scoring. The committed frame sets `leakage.ratio_to_ceiling` to 0.95, so the refusal threshold is 95% of the mean per-date recall ceiling. The recorded owner answer opens the development gate alongside the four framing answers. A launch that uses a frame without the ratio exits 4 with `LEAKAGE_THRESHOLD_MISSING` after the gate opens. See the feature screen in `docs/design.md`.
 
@@ -24,8 +24,8 @@ Planned modules are marked "later".
   - `cli.py`: the `mlkit` command: `fetch`, `build`, `run --reference | --pipeline PATH [--null]`, `export`.
   - `fetch.py`, `xlsx.py`: the download of the twin against `data.lock.json`, and a standard-library reader of its `.xlsx`.
   - `build.py`: cleans the twin and builds the entity × date panel with a strict point-in-time join.
-  - `frame.py`: the frozen frame (`frame.yaml`: entity, dates, horizon, label, windows, metric, budget, stop thresholds) and its digest.
-  - `gate.py`: reads the phases of `questions.yaml` and the answers of `answers.yaml`, each a pointer to a line of the decision log; a `HUMAN` or valid `RELAYED` line counts. It guards `run` and `export` (and, later, `evaluate`).
+  - `frame.py`: the frozen frame (`frame.yaml`: task, windows, metric, budget, stops and acceptance rule) and its digest.
+  - `gate.py`: reads the phases of `questions.yaml` and the answers of `answers.yaml`, each a pointer to a line of the decision log; a `HUMAN` or valid `RELAYED` line counts. It guards `run`, `export` and `evaluate`.
   - `run.py`: the launcher, the only way to fit and score: the reference rule or a pipeline, each with a null run under a permuted target; it checks the exploration budget before fitting and refuses a build that holds held-out References.
   - `roles.py` (later): the agent roles and the inputs each may read.
   - `decisions.py`: the decision log, its three marks and its citation. The conductor and evaluator cannot record owner words.
@@ -33,7 +33,7 @@ Planned modules are marked "later".
   - `markers.py`: the conductor's marker file, `experiments/conductor/<conduct_id>.json`, which the conductor will hold over its loop; `held` removes it when the block ends, on an error or SIGTERM too.
   - `stops.py`: the stop files under `stops/`, open until a `HUMAN` decision cites them. The launcher fires them: null run outside chance, candidates changed between check and fit, too good, stagnation, budget reached.
   - `conductor.py` (later): the automatic loop, under budget.
-  - `evaluator.py`: the entry point of the evaluator job, the only writer of the held-out References.
+  - `evaluator.py`: the entry point for building held-out References and the reservation and acceptance boundary used by the synthetic rehearsal.
   - `export.py`: the score file per (entity, date) for Hypotrail.
 - `examples/`: pipelines the launcher runs; `second.py` is the end-to-end test's second candidate.
 - `tests/`: tests on small synthetic frames. The public relay-source check in CI is opt-in for local runs. Tests use no model calls.

@@ -114,23 +114,30 @@ def test_the_committed_gate_holds_ten_blocking_questions_and_only_target_and_eva
     assert [question["id"] for question in target["questions"]] == ["target-label", "leakage-ratio", "training-only-dates"]
     assert {phase["phase"]: phase.get("opens", []) for phase in phases} == {
         "framing": [], "data": [], "target": ["run", "export"], "modelling": [], "evaluation": ["evaluate"]}
-def test_the_committed_development_answers_open_run_and_export_only():
+def test_the_committed_answers_open_evaluate_alongside_run_and_export():
     from mlkit.gate import state
 
     metadata = state(ROOT / "questions.yaml", ROOT / "answers.yaml", ROOT)
-    assert metadata["open"] == ["run", "export"]
-    assert metadata["phase"] == "modelling"
-    assert metadata["blocking"] == ["modelling-budget-and-stops"]
+    assert metadata["open"] == ["run", "export", "evaluate"]
+    assert metadata["phase"] is None
+    assert metadata["blocking"] == []
     assert [item["question"] for item in metadata["answers"]] == [
         "framing-task", "framing-metric", "data-cleaning", "target-label", "leakage-ratio",
-        "training-fold-report", "training-only-dates",
+        "training-fold-report", "training-only-dates", "modelling-budget-and-stops",
+        "evaluation-held-out-dates", "evaluation-single-reading", "evaluation-acceptance-rule",
     ]
     log = {line["id"]: line for line in decisions.lines(ROOT)}
     for answer in metadata["answers"]:
         assert answer["counted"] is True
         decision = log[answer["decision"]]
         assert decision["mark"] == "RELAYED"
-        source_id = 7225276774 if answer["question"].startswith("training-") else 7223332432
+        question = answer["question"]
+        if question.startswith(("modelling-", "evaluation-")):
+            source_id = 7235501369
+        elif question.startswith("training-"):
+            source_id = 7225276774
+        else:
+            source_id = 7223332432
         assert decision["source"] == f"https://github.com/chadlis/hypotrail/issues/75#issuecomment-{source_id}"
         assert decision["rule"] == "owner-relayed@1"
 

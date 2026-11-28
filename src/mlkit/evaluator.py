@@ -1,14 +1,105 @@
 """The entry point of the evaluator job: the only place the held-out References are written (`docs/design.md`, "The wall").
 
-`python -m mlkit.evaluator build` builds as `mlkit build` does, with `references-held_out.csv`. The job's workflow and
-its reading budget are a later ticket's."""
+`python -m mlkit.evaluator build` builds as `mlkit build` does, with `references-held_out.csv`. The acceptance and reservation
+boundary is exercised with synthetic data; the protected workflow that would call it is separate."""
 
 import argparse
+import json
+import os
 import sys
+from collections.abc import Callable
+from decimal import Decimal
 from pathlib import Path
 
-from mlkit import build, decisions, frame
-from mlkit.errors import KitError
+from mlkit import build, decisions, frame, gate
+from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_INVALID, KitError
+
+
+def _reserve(ledger: Path, digest: str) -> None:
+    """Persist one reservation in the project ledger before entering the private phase."""
+    try:
+        directory = os.open(ledger, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fd = os.open("reading.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(json.dumps({"frame_digest": digest}) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    except FileExistsError:
+        raise KitError("EVALUATION_READING_SPENT", EXIT_BUDGET, "the project reading has already been reserved") from None
+    except OSError:
+        raise KitError("EVALUATION_LEDGER_UNAVAILABLE", EXIT_DATA, "the project reservation could not be saved") from None
+
+
+def _verify_frame(source: Path, digest: str) -> None:
+    try:
+        matches = frame.load(source).digest == digest
+    except KitError:
+        matches = False
+    if not matches:
+        raise KitError("EVALUATION_FRAME_CHANGED", EXIT_INVALID,
+                       "the frame digest changed after the project reading was reserved")
+
+
+def _number(value) -> Decimal:
+    if type(value) not in (int, float):
+        raise ValueError
+    number = Decimal(str(value))
+    if not number.is_finite() or not -1 <= number <= 1:
+        raise ValueError
+    return number
+
+
+def _verdict(frozen: frame.Frame, rule: frame.AcceptanceRule, report: dict) -> dict:
+    try:
+        if (report["control_run"] != rule.control_run or report["interval_method"] != rule.method
+                or _number(report["interval_level"]) != rule.level):
+            raise ValueError
+        delta, bounds = report["delta"], report["interval"]
+        change = _number(delta) if delta is not None else None
+        usable, omitted = report["usable_resamples"], report["omitted_dates"]
+        if type(usable) is not int or type(omitted) is not int or usable < 0 or omitted < 0:
+            raise ValueError
+        lower = None
+        if bounds is not None:
+            if not isinstance(bounds, (list, tuple)) or len(bounds) != 2 or usable == 0:
+                raise ValueError
+            lower, upper = map(_number, bounds)
+            if lower > upper:
+                raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise KitError("EVALUATION_AGGREGATE_INVALID", EXIT_DATA,
+                       "the aggregate report must match the framed Control, interval method and level") from None
+    accepted = lower is not None and change is not None and lower > rule.lower_bound_gt and change >= rule.delta_ge
+    return {
+        "control_run": rule.control_run, "frame_digest": frozen.digest, "verdict": "accepted" if accepted else rule.on_reject,
+        "delta": delta, "interval": bounds, "usable_resamples": usable, "omitted_dates": omitted,
+    }
+
+
+def adjudicate(workdir: Path, source: Path, ledger: Path, publication: Path,
+               calculate: Callable[[frame.Frame, frame.AcceptanceRule], dict]) -> Path:
+    """Reserve the one project reading, then apply its frozen rule to the job's aggregate report.
+
+    The job owns the fixed persistent ledger directory and its private calculation. A local output directory is never the ledger.
+    """
+    gate.require(workdir, "evaluate")
+    frozen = frame.load(source)
+    rule = frame.acceptance(frozen)
+    _reserve(ledger, frozen.digest)
+    _verify_frame(source, frozen.digest)
+    result = _verdict(frozen, rule, calculate(frozen, rule))
+    _verify_frame(source, frozen.digest)
+    try:
+        publication.mkdir(mode=0o700)
+        path = publication / "verdict.json"
+        path.write_text(json.dumps(result, allow_nan=False, sort_keys=True) + "\n", encoding="utf-8")
+    except OSError:
+        raise KitError("EVALUATION_PUBLICATION_FAILED", EXIT_DATA, "the aggregate verdict could not be saved") from None
+    return path
 
 
 def main(argv: list[str] | None = None) -> int:
