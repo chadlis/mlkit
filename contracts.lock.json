@@ -11,8 +11,8 @@
       "name": "kit-decision/1",
       "version": 1,
       "owner": "chadlis/agentkit",
-      "owner_commit": "4ff00c0300c64ee650cf4f1c64971bd2fee36253",
-      "sha256": "44004f48aad4ed41d4dc5dd50e25e9eb935c2a954d8e8654c953aa643d67a4c9"
+      "owner_commit": "58dba77b115cfa4ed93a3a80148b0c7cf0ad92d3",
+      "sha256": "463c41cdde33657d998c4db0dded257aae2a65ea53ca7efdef3b75bd3b1e3fb4"
     },
     {
       "name": "kit-aggregate/1",
@@ -25,8 +25,8 @@
       "name": "kit-status/1",
       "version": 1,
       "owner": "chadlis/agentkit",
-      "owner_commit": "4ff00c0300c64ee650cf4f1c64971bd2fee36253",
-      "sha256": "2a6fd0286383bca5cc406145dddda473d9c2edfb20d31cff81de107823d6e801"
+      "owner_commit": "58dba77b115cfa4ed93a3a80148b0c7cf0ad92d3",
+      "sha256": "ea9902d54dbe23a1640d73c2d70b615d18997117b0beeb437b4fe5d86aa6b37a"
     }
   ]
 }
