@@ -13,11 +13,12 @@ import json
 import os
 import stat
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from mlkit import fetch, xlsx
+from mlkit import evaluator_context, fetch, xlsx
 from mlkit.errors import EXIT_DATA, KitError
 from mlkit.frame import Frame
 
@@ -211,8 +212,7 @@ def _write_training(out: Path, purchases: dict[str, Purchases], frame: Frame) ->
     return entry
 
 
-def build(lock_path: Path, data_dir: Path, frame: Frame, out: Path, held_out: bool = False) -> dict:
-    """Writes `items.csv`, `features.csv`, `references-dev.csv` (and `references-held_out.csv` with `held_out`) and `build.json`."""
+def _source(lock_path, data_dir, frame, out):
     if frame.training_only:
         _build_file_status(out / TRAINING_FILE)
     source = fetch.read_lock(lock_path)
@@ -222,6 +222,14 @@ def build(lock_path: Path, data_dir: Path, frame: Frame, out: Path, held_out: bo
         raise KitError("LABEL_CUTOFF_MISMATCH", EXIT_DATA,
                        f"the frame's label_cutoff {frame.label_cutoff} is not the day after the last observed day {last_day}",
                        {"label_cutoff": frame.label_cutoff.isoformat(), "last_observed_day": last_day.isoformat()})
+    return source, purchases, counts, last_day
+
+
+def _write_manifest(out: Path, report: dict) -> None:
+    (out / "build.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _write_build(out, frame, source, purchases, counts, last_day, *, held_out):
     items, feature_rows, references = panel(purchases, frame, held_out)
     out.mkdir(parents=True, exist_ok=True)
     files = {"items.csv": _write_csv(out / "items.csv", ITEM_COLUMNS, items)}
@@ -249,5 +257,26 @@ def build(lock_path: Path, data_dir: Path, frame: Frame, out: Path, held_out: bo
         "files": files,
         "kit_files": kit_files,
     }
-    (out / "build.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    _write_manifest(out, report)
     return report
+
+
+def build(lock_path: Path, data_dir: Path, frame: Frame, out: Path, held_out: bool = False) -> dict:
+    """Writes `items.csv`, `features.csv`, `references-dev.csv` (and `references-held_out.csv` with `held_out`) and `build.json`."""
+    if held_out:
+        evaluator_context.require()
+    return _write_build(out, frame, *_source(lock_path, data_dir, frame, out), held_out=held_out)
+
+
+def build_evaluator[Launch](lock_path: Path, data_dir: Path, frame: Frame, out: Path, launch: Callable[[], Launch]) -> tuple[dict, Launch]:
+    """Keep protected References uncomputed until the launcher has screened and scored without them."""
+    evaluator_context.require()
+    source = _source(lock_path, data_dir, frame, out)
+    report = _write_build(out, frame, *source, held_out=False)
+    launched = launch()
+    _, purchases, _, _ = source
+    _, _, references = panel(purchases, replace(frame, as_of=frame.held_out), held_out=True)
+    filename = "references-held_out.csv"
+    report["files"][filename] = _write_csv(out / filename, REFERENCE_COLUMNS, references["held_out"])
+    _write_manifest(out, report)
+    return report, launched

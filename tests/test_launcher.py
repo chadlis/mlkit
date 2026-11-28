@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from mlkit import run as launcher
-from twin import build, cli, export, make_twin, run, wide_lines
+from twin import build, cli, evaluator_build, export, make_twin, run, wide_lines
 
 TUNED = '''
 from pathlib import Path
@@ -169,8 +169,7 @@ def test_a_run_without_exactly_one_of_reference_or_pipeline_exits_2(twin, args):
 
 
 def test_no_path_of_the_launcher_reads_the_held_out_references_and_a_held_out_build_exits_9(twin, monkeypatch):
-    done = subprocess.run([sys.executable, "-m", "mlkit.evaluator", "build", "--lock", twin["lock"], "--data-dir", twin["data"],
-                           "--frame", twin["frame"], "--out", twin["build"]], capture_output=True, text=True)
+    done = evaluator_build(twin, twin["build"])
     assert done.returncode == 0, done.stderr
     assert (twin["build"] / "references-held_out.csv").exists()
     opened = []

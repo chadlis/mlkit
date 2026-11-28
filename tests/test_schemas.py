@@ -7,8 +7,7 @@ from pathlib import Path
 
 import jsonschema
 
-from mlkit import evaluator
-from twin import build, export, run_reference
+from twin import build, evaluator_build, export, run_reference
 
 CONTRACT = Path(__file__).resolve().parents[1] / "contracts" / "ml-scores-1"
 
@@ -27,8 +26,7 @@ def problems(path, schema):
 def test_items_and_both_references_files_validate_against_ranking_items_and_ranking_reference(twin):
     assert build(twin)[0] == 0
     job = twin["root"] / "job"
-    assert evaluator.main(["build", "--lock", str(twin["lock"]), "--data-dir", str(twin["data"]),
-                           "--frame", str(twin["frame"]), "--out", str(job)]) == 0
+    assert evaluator_build(twin, job).returncode == 0
     assert problems(twin["build"] / "items.csv", "ranking-items.schema.json") == []
     assert problems(twin["build"] / "references-dev.csv", "ranking-reference.schema.json") == []
     assert problems(job / "references-held_out.csv", "ranking-reference.schema.json") == []

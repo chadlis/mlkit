@@ -69,6 +69,8 @@ Claims about how the kit produced the scores are `declared` or `unknown`. The se
 
 Hypotrail's References (the labels it scores against) are read by Hypotrail only; on held-out dates, only inside the evaluator job.
 
+The held-out dates from 1 June to 1 September 2011 exclude the end-of-year peak. [Owner decision](https://github.com/chadlis/hypotrail/issues/75#issuecomment-7235501369)
+
 **What holds, and what does not.**
 - The launcher and the roles refuse held-out files by path and by digest: a refusal in code, testable. It is a guard, not a wall: a process with a terminal can read any file it can reach.
 - On the twin, the whole dataset is public. The kit demonstrates the pattern; it protects nothing that is not already public.
@@ -109,7 +111,7 @@ Hypotrail's References (the labels it scores against) are read by Hypotrail only
 In `frame.yaml`, so any change gives a new frame digest and goes through a pull request:
 
 - **exploration budget**: the number of candidate comparisons allowed on the dev windows. A run that tunes compares several candidates and is counted for all of them. The count is checked before fitting: a run that would overshoot is refused and recorded, not started.
-- **held-out readings**: the number of evaluator readings allowed on the held-out dates (one by default). After a first reading, the acceptance rule cannot change, and a later reading must be of a candidate that existed before the first.
+- **held-out reading**: one reservation for the project, recorded before the job reads protected inputs. The reservation binds the frame digest and remains spent on failure. A later reading exits 8. [Owner decision](https://github.com/chadlis/hypotrail/issues/75#issuecomment-7235501369)
 - **compute ceiling**: wall-clock seconds and runs per conductor cycle.
 
 ## 6. The stops
@@ -131,6 +133,8 @@ The launcher's exit codes, after the ancestor kit:
 Every command prints, with `--json`, one object `{"ok", "code", "exit", "message", "details"}`. An exit number means something only with its repository: a reader of several repositories reads the `code`.
 
 The thresholds are in `frame.yaml` (`stops`): a counted run is too good when its mean recall reaches a share of the mean ceiling min(1, k/P), stagnation fires after N counted runs without a minimum gain over the best, and the run that spends the last comparison of the budget stops. A fired stop rule writes `stops/STOP-<run>.json` with its rule and run. A stop is resumed only by a `HUMAN` decision that cites it. Its `source.stop` names the stop. The null run (permuted target) must score at chance; if it does not, the pipeline learns from noise and the run stops.
+
+Stagnation signals that exploration should stop. Improvement needs separate evidence. [Owner decision](https://github.com/chadlis/hypotrail/issues/75#issuecomment-7235501369)
 
 ### Pre-fit feature screen
 
@@ -165,6 +169,18 @@ An acknowledgement is a complete `kit-decision/1` line marked `HUMAN`, with the 
 **Automatic.** The conductor runs alone: it asks the roles for candidates, runs them through the launcher within the budget, records each rule-based choice as `PROXY`, and parks on any stop, gate, budget limit or reserved decision. It never reads held-out data and never starts the evaluator job. When the person returns, the agent guide reads the registry and the log and tells what happened: runs spent, `PROXY` decisions, parked stops, what waits for them. The guide does not iterate in this mode.
 
 **The held-out reading**, in both modes, is the evaluator job, started by a person.
+
+### Acceptance and the evaluator rehearsal
+
+The gate now opens `evaluate`. The committed `acceptance` in `frame.yaml` declares `r-0001` as Control. Acceptance requires the lower bound of the 95% M2 paired entity bootstrap interval for Candidate minus Control recall to exceed zero, and the observed delta to reach 0.01. An unavailable interval gives `keep_control`. [Owner decision](https://github.com/chadlis/hypotrail/issues/75#issuecomment-7235501369)
+
+The unit rehearsal applies the framed acceptance rule to generated aggregates. The end-to-end rehearsal generates its own workbook and frozen Candidate, imitates the evaluator job context, and goes through the pinned Hypotrail CLI. Run the unit rehearsal with `uv run --locked pytest -q tests/test_evaluator_adjudication.py`. For the pinned rehearsal, install Hypotrail at `hypotrail.pin`, build the worker on a Linux x86-64 Docker Engine with `uv run --locked --no-sync python -m mlkit.evaluator_sandbox .`, and put the returned image ID in `MLKIT_EVALUATOR_WORKER_IMAGE`. Then run `MLKIT_E2E=1 HYPOTRAIL_CHECKOUT=./hypotrail uv run --locked --no-sync pytest -q tests/e2e/test_held_out_rehearsal.py`.
+
+The protected workflow reserves the project reading before invoking the evaluator. The runner verifies the frozen Candidate, frame and data lock and records the reservation in its job ledger. Before Candidate code runs, the launcher applies the existing development leakage screen to its declared features and to the `r-0001` recency feature. The counted launcher reproduces `r-0001` and fits the frozen Candidate using only mature earlier development and training-only labels. It passes held-out features to the Candidate without labels. After scoring succeeds, the evaluator computes the protected References in private scratch and sends both score exports, with one shared population, to Hypotrail for Import, Assessment, Comparison and report. The runner checks the frame digest before calculation and before publication, then validates the aggregate against the schema from the frozen kit commit. The project ledger refuses a replay with exit 8, and a local run is refused with exit 9 before data access.
+
+The Candidate runs in an unprivileged Docker worker with a read-only image. Its input is the frozen code, declared training features and eligible training labels, and the declared features of prediction rows. The worker has no host mounts, job environment or network access. The job accepts only a bounded vector of finite scores. The workbook, build, References and publication paths stay with the evaluator.
+
+Only `aggregate.json`, `aggregate.md` and `review.json` leave the job. The report includes aggregate recall, delta, interval, usable draws, omitted dates and shared training exclusions. The Hypotrail proxy Decision records the owner rule and its frame digest. The original Decision stays in the private Study. The review receipt gives the owner the proxy outcome for the panel's separate Record action. The inherited `kit-aggregate/1` Decision slot remains empty for this proxy. [Owner decision](https://github.com/chadlis/hypotrail/issues/75#issuecomment-7237036855)
 
 ## Open questions
 

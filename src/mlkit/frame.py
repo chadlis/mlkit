@@ -8,6 +8,7 @@ import datetime as dt
 import hashlib
 import json
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 import yaml
@@ -44,6 +45,41 @@ class Frame:
         return "dev" if as_of in self.dev else "held_out" if as_of in self.held_out else ""
 
 
+@dataclass(frozen=True)
+class AcceptanceRule:
+    control_run: str
+    method: str
+    level: Decimal
+    lower_bound_gt: Decimal
+    delta_ge: Decimal
+    on_reject: str
+
+
+def acceptance(frame: Frame) -> AcceptanceRule:
+    """Read the acceptance rule only when the evaluator needs it. Legacy development frames still load."""
+    try:
+        rule = frame.values["acceptance"]
+        interval = rule["interval"]
+        require = rule["require"]
+        budget = frame.values["budget"]["held_out_readings"]
+        if (set(rule) != {"control_run", "interval", "require", "on_reject"}
+                or set(interval) != {"method", "level"} or set(require) != {"lower_bound_gt", "delta_ge"}
+                or rule["control_run"] != "r-0001" or rule["on_reject"] != "keep_control"
+                or interval["method"] != "m2_paired_entity_bootstrap" or type(budget) is not int or budget != 1):
+            raise ValueError
+        values = interval["level"], require["lower_bound_gt"], require["delta_ge"]
+        if any(type(value) not in (int, float) for value in values):
+            raise ValueError
+        level, lower_bound_gt, delta_ge = (Decimal(str(value)) for value in values)
+        if not (all(value.is_finite() for value in (level, lower_bound_gt, delta_ge)) and 0 < level < 1
+                and -1 <= lower_bound_gt <= 1 and -1 <= delta_ge <= 1):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise KitError("EVALUATION_RULE_INVALID", EXIT_INVALID,
+                       "the frame needs a supported ranking acceptance rule and one project reading") from None
+    return AcceptanceRule(rule["control_run"], interval["method"], level, lower_bound_gt, delta_ge, rule["on_reject"])
+
+
 def _plain(value):
     if isinstance(value, dict):
         return {str(key): _plain(item) for key, item in value.items()}
@@ -70,9 +106,9 @@ def _invalid(path: Path, why: str) -> KitError:
     return KitError("FRAME_INVALID", EXIT_INVALID, f"{path}: {why}", {"frame": str(path)})
 
 
-def load(path: Path) -> Frame:
+def load(path: Path, *, content: bytes | None = None) -> Frame:
     try:
-        values = yaml.safe_load(path.read_text(encoding="utf-8"))
+        values = yaml.safe_load(path.read_text(encoding="utf-8") if content is None else content.decode("utf-8"))
     except (OSError, yaml.YAMLError) as error:
         raise _invalid(path, f"not readable as YAML ({error})") from None
     try:

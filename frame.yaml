@@ -1,4 +1,4 @@
-# The twin's development framing has recorded owner answers. The modelling and evaluation questions remain open.
+# The twin's framing, modelling and evaluation questions have recorded owner answers.
 # Any change gives a new frame digest, which keys every run.
 status: proposal
 entity: customer_id
@@ -19,9 +19,14 @@ training:
 metric: {name: recall_at_top_fraction, fraction: 0.1, per: as_of, aggregate: mean}
 # Owner decision D-217, https://github.com/chadlis/hypotrail/issues/75#issuecomment-7223332432.
 leakage: {ratio_to_ceiling: 0.95}
-# Candidate comparisons allowed on the dev windows, evaluator readings of the held-out dates, and the compute ceiling.
+# The budgets, stops and acceptance rule were declared before the reading: https://github.com/chadlis/hypotrail/issues/75#issuecomment-7235501369.
 budget: {held_out_readings: 1, exploration_comparisons: 10, compute: {wall_seconds: 600, runs_per_cycle: 3}}
-# The stop thresholds (docs/design.md, section 6), a PROXY decision under D-166 (K-0002 in decisions/log.jsonl): a counted run stops
+# The stop thresholds (docs/design.md, section 6): a counted run stops
 # when its mean recall reaches 0.95 of the mean ceiling min(1, k/P), after 3 counted runs without a gain of 0.005 over the best,
 # or when it spends the last comparison of the budget.
 stops: {too_good: {recall_over_ceiling: 0.95}, stagnation: {runs: 3, min_gain: 0.005}, budget_reached: true}
+acceptance:
+  control_run: r-0001
+  interval: {method: m2_paired_entity_bootstrap, level: 0.95}
+  require: {lower_bound_gt: 0, delta_ge: 0.01}
+  on_reject: keep_control

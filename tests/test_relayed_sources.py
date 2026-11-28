@@ -13,10 +13,14 @@ from mlkit import decisions
 ROOT = Path(__file__).resolve().parents[1]
 ROUND_3 = "https://github.com/chadlis/hypotrail/issues/75#issuecomment-7223332432"
 ROUND_4 = "https://github.com/chadlis/hypotrail/issues/75#issuecomment-7225276774"
+ROUND_5 = "https://github.com/chadlis/hypotrail/issues/75#issuecomment-7235501369"
+ROUND_6 = "https://github.com/chadlis/hypotrail/issues/75#issuecomment-7237036855"
 # Only explicitly reviewed public owner comments can be fetched. The log is not a list of trusted network destinations.
 REVIEWED = {
     ROUND_3: "https://api.github.com/repos/chadlis/hypotrail/issues/comments/7223332432",
     ROUND_4: "https://api.github.com/repos/chadlis/hypotrail/issues/comments/7225276774",
+    ROUND_5: "https://api.github.com/repos/chadlis/hypotrail/issues/comments/7235501369",
+    ROUND_6: "https://api.github.com/repos/chadlis/hypotrail/issues/comments/7237036855",
 }
 ISSUE = "https://api.github.com/repos/chadlis/hypotrail/issues/75"
 

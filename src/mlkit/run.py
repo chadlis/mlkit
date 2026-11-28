@@ -20,7 +20,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from mlkit import frame as frames
-from mlkit import features, gate, stops
+from mlkit import evaluator_context, evaluator_sandbox, features, gate, stops
 from mlkit.build import TRAINING_FILE, read_build_artifact
 from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_FEATURE, EXIT_HELD_OUT, EXIT_INVALID, EXIT_OPEN_STOP, EXIT_STOP, KitError
 
@@ -222,20 +222,26 @@ def _check_columns(fieldnames, names: tuple[str, ...]) -> None:
         raise KitError("FEATURE_NOT_IN_BUILD", EXIT_FEATURE, "the build lacks the declared features", {"features": missing})
 
 
-def _panel(build_dir: Path, names: tuple[str, ...], dev: tuple[dt.date, ...],
-           snapshots: dict[str, bytes] | None = None) -> tuple[list[dict], list[int]]:
-    """The mature Items at eligible dev dates with features and labels in the order of `items.csv`."""
-    dates = {day.isoformat() for day in dev}
+def _panel_features(build_dir: Path, names: tuple[str, ...], eligible: tuple[dt.date, ...],
+                    snapshots: dict[str, bytes] | None, partition: str) -> list[dict]:
+    dates = {day.isoformat() for day in eligible}
     items = [item for item in _table(build_dir / "items.csv", snapshots)
-             if item["partition"] == "dev" and item["mature"] == "true" and item["as_of"] in dates]
+             if item["partition"] == partition and item["mature"] == "true" and item["as_of"] in dates]
     item_ids = {item["item_id"] for item in items}
     path = build_dir / "features.csv"
     with _csv_input(path, snapshots) as stream:
         reader = csv.DictReader(stream)
         _check_columns(reader.fieldnames, names)
         by_item = {row["item_id"]: row for row in reader if row["item_id"] in item_ids}
+    return [_feature_row(item, by_item[item["item_id"]], names) for item in items]
+
+
+def _panel(build_dir: Path, names: tuple[str, ...], dev: tuple[dt.date, ...],
+           snapshots: dict[str, bytes] | None = None) -> tuple[list[dict], list[int]]:
+    """The mature Items at eligible dev dates with features and labels in the order of `items.csv`."""
+    rows = _panel_features(build_dir, names, dev, snapshots, "dev")
+    item_ids = {row["item_id"] for row in rows}
     labels = {row["item_id"]: int(row["label"]) for row in _table(build_dir / "references-dev.csv", snapshots) if row["item_id"] in item_ids}
-    rows = [_feature_row(item, by_item[item["item_id"]], names) for item in items]
     return rows, [labels[row["item_id"]] for row in rows]
 
 
@@ -285,10 +291,23 @@ def report_training_rows(build_dir: Path, frame: frames.Frame) -> list[dict]:
     return training
 
 
-def _untrainable_dates(frame: frames.Frame, examples: list[tuple[dt.date, dict, int]]) -> set[str]:
+def _untrainable_dates(frame: frames.Frame, examples: list[tuple[dt.date, dict, int]], dates: tuple[dt.date, ...]) -> set[str]:
     if not frame.exclude_untrainable_dates:
         return set()
-    return {at.isoformat() for at in frame.dev if {label for _, label in _training_fold(examples, at, frame.horizon)} != {0, 1}}
+    return {at.isoformat() for at in dates if {label for _, label in _training_fold(examples, at, frame.horizon)} != {0, 1}}
+
+
+def _development_indices(frame, rows, examples):
+    excluded = _untrainable_dates(frame, examples, frame.dev)
+    initial = [day.isoformat() for day in frame.dev[:3] if day.isoformat() in excluded]
+    if initial:
+        raise KitError("INITIAL_TRAINING_UNAVAILABLE", EXIT_INVALID, "the first three dev dates require both training labels",
+                       {"untrainable_initial_dates": initial})
+    kept = [index for index, row in enumerate(rows) if row["as_of"] not in excluded]
+    if frame.exclude_untrainable_dates and not kept:
+        raise KitError("NO_TRAINABLE_DEV_DATES", EXIT_INVALID, "the framed training rule leaves no dev Items to score",
+                       {"excluded_untrainable_dates": len(excluded)})
+    return kept, len(excluded)
 
 
 def _permuted(rows: list[dict], labels: list[int]) -> list[int]:
@@ -308,10 +327,11 @@ def _invalid_pipeline(path: Path, why: str) -> KitError:
     return KitError("PIPELINE_INVALID", EXIT_INVALID, f"{path}: {why}", {"pipeline": str(path)})
 
 
-def _pipeline_declaration(path: Path) -> tuple[list[dict], tuple[str, ...]]:
+def _pipeline_declaration(path: Path, *, content: bytes | None = None) -> tuple[list[dict], tuple[str, ...]]:
     """Read candidate and feature declarations without importing the pipeline."""
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        text = path.read_text(encoding="utf-8") if content is None else content.decode("utf-8")
+        tree = ast.parse(text, filename=str(path))
     except (OSError, UnicodeDecodeError, SyntaxError, ValueError) as error:
         raise _invalid_pipeline(path, f"cannot be read as Python ({error})") from None
     found = [node.value for node in tree.body if isinstance(node, ast.Assign)
@@ -385,6 +405,64 @@ def _spent(workdir: Path, frame: frames.Frame) -> int:
                if line["status"] == "counted" and line["frame_digest"] == frame.digest)
 
 
+def _check_open_stops(workdir: Path) -> None:
+    blocking = stops.open_stops(workdir)
+    if blocking:
+        raise KitError("STOP_OPEN", EXIT_OPEN_STOP, f"{', '.join(blocking)} open: a stop is resumed only by a HUMAN decision that cites it",
+                       {"open_stops": blocking})
+
+
+def launch_evaluator(frozen: frames.Frame, build_dir: Path, workdir: Path, private: Path, candidate: Path) -> tuple[str, str, int]:
+    """Count and score the frozen reference and candidate on one shared held-out population.
+
+    The project reading was reserved by the evaluator. Neither fit nor score receives a held-out label.
+    """
+    evaluator_context.require()
+    gate.require(workdir, "run")
+    _check_open_stops(workdir)
+    declaration, names = _pipeline_declaration(candidate)
+    if len(declaration) != 1:
+        raise _invalid_pipeline(candidate, "a held-out reading requires one frozen parameter set")
+    control_names = ("recency_days",)
+    features.require_registered(workdir, tuple(dict.fromkeys((*names, *control_names))))
+    ratio = features.threshold(frozen)
+    report, snapshots = _checked_build(build_dir, frozen, snapshot_files=True)
+    dev, dev_labels = _panel(build_dir, names, frozen.dev, snapshots)
+    training_only, training_labels = _training_only(snapshots.get(TRAINING_FILE), names, frozen.training_only)
+    examples = _training_examples(dev + training_only, dev_labels + training_labels)
+    kept, _ = _development_indices(frozen, dev, examples)
+    build_digest = frames.digest_of(report)
+    _screen_features(workdir, frozen, [dev[index] for index in kept], [dev_labels[index] for index in kept], names, ratio, build_digest)
+    if control_names[0] not in names:
+        dev_control, control_labels = _panel(build_dir, control_names, frozen.dev, snapshots)
+        _screen_features(workdir, frozen, [dev_control[index] for index in kept], [control_labels[index] for index in kept],
+                         control_names, ratio, build_digest)
+    excluded = _untrainable_dates(frozen, examples, frozen.held_out)
+    eligible = tuple(day for day in frozen.held_out if day.isoformat() not in excluded)
+    rows = _panel_features(build_dir, names, eligible, snapshots, "held_out")
+    if not rows:
+        raise KitError("NO_TRAINABLE_HELD_OUT_DATES", EXIT_INVALID, "the framed training rule leaves no held-out Items to score")
+    control = _panel_features(build_dir, control_names, eligible, snapshots, "held_out")
+
+    control_id, candidate_id = frames.acceptance(frozen).control_run, "r-0002"
+    private.mkdir(mode=0o700)
+    preds_dir = private / "preds"
+    preds_dir.mkdir(mode=0o700)
+    shared = {"frame_digest": frozen.digest, "kit_commit": kit_commit(), "status": "counted", "partition": "held_out",
+              "time": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "dataset_sha256": _build_digest(report["files"]["items.csv"])}
+    for run_id, kind, scores in (
+        (control_id, "reference", [-row["recency_days"] for row in control]),
+        (candidate_id, "pipeline", evaluator_sandbox.score(candidate, declaration, names, rows, examples, frozen.horizon)),
+    ):
+        preds = preds_dir / f"{run_id}.csv.gz"
+        preds.write_bytes(_preds_bytes([
+            [row["entity_id"], row["as_of"], "held_out", "true", "", score] for row, score in zip(rows, scores, strict=True)
+        ]))
+        _append(private, {**shared, "run_id": run_id, "kind": kind, "pipeline": candidate.name, "candidates_compared": int(kind == "pipeline"),
+                          "preds": preds.relative_to(private).as_posix(), "preds_sha256": _sha256(preds)})
+    return control_id, candidate_id, len(excluded)
+
+
 def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | None = None, null: bool = False,
            *, dev_diagnostics: bool = False) -> dict:
     """Runs the reference rule (`pipeline` None) or a pipeline, or, with `null`, either under a permuted target, and returns its registry line."""
@@ -398,10 +476,7 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
         base["pipeline"] = str(pipeline)
     try:
         gate.require(workdir, "run")
-        blocking = stops.open_stops(workdir)
-        if blocking:
-            raise KitError("STOP_OPEN", EXIT_OPEN_STOP, f"{', '.join(blocking)} open: a stop is resumed only by a HUMAN decision that cites it",
-                           {"open_stops": blocking})
+        _check_open_stops(workdir)
         if dev_diagnostics and (frame.horizon <= dt.timedelta() or set(frame.dev).intersection(frame.held_out)):
             raise KitError("DEV_DIAGNOSTICS_SCOPE", EXIT_INVALID, "diagnostics require strictly earlier fits and separate development windows")
         report, snapshots = _checked_build(build_dir, frame, snapshot_files=dev_diagnostics)
@@ -425,18 +500,10 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
         training_only, training_labels = _training_only(snapshots.get(TRAINING_FILE), names, frame.training_only)
         pool, pool_labels = dev + training_only, dev_labels + training_labels
         examples = _training_examples(pool, pool_labels)
-        excluded = _untrainable_dates(frame, examples)
-        initial_untrainable = [day.isoformat() for day in frame.dev[:3] if day.isoformat() in excluded]
-        if initial_untrainable:
-            raise KitError("INITIAL_TRAINING_UNAVAILABLE", EXIT_INVALID, "the first three dev dates require both training labels",
-                           {"untrainable_initial_dates": initial_untrainable})
-        kept_indices = [index for index, item in enumerate(dev) if item["as_of"] not in excluded]
+        kept_indices, excluded = _development_indices(frame, dev, examples)
         rows, labels = [dev[index] for index in kept_indices], [dev_labels[index] for index in kept_indices]
         if frame.exclude_untrainable_dates:
-            base["excluded_untrainable_dates"] = len(excluded)
-            if not rows:
-                raise KitError("NO_TRAINABLE_DEV_DATES", EXIT_INVALID, "the framed training rule leaves no dev Items to score",
-                               {"excluded_untrainable_dates": len(excluded)})
+            base["excluded_untrainable_dates"] = excluded
         if null and not any(labels):
             raise KitError("NULL_METRIC_UNDEFINED", EXIT_INVALID, "the scored dev dates contain no positive label for the null metric")
         _screen_features(workdir, frame, rows, labels, names, ratio, frames.digest_of(report))

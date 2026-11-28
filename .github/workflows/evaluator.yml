@@ -1,0 +1,135 @@
+name: evaluator
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: "Frozen Candidate pipeline path on main (examples/NAME.py)"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: mlkit-held-out-evaluator
+  cancel-in-progress: false
+
+jobs:
+  check-environment:
+    if: >-
+      ${{ github.repository == 'chadlis/mlkit' && github.ref == 'refs/heads/main' &&
+          github.event_name == 'workflow_dispatch' && github.run_attempt == '1' &&
+          github.actor_id == github.repository_owner_id && github.triggering_actor == github.repository_owner }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # Referencing an unknown environment can create it without protection.
+      - name: Check the existing protection and budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: src
+        run: python -m mlkit.evaluator_admission check
+
+  held-out-reading:
+    needs: check-environment
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: held-out
+    permissions:
+      actions: read
+      contents: write # Create the spent tag without changing main.
+    env:
+      CANDIDATE: ${{ inputs.candidate }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: pin
+        name: Read the frozen Hypotrail pin
+        run: |
+          ref=$(<hypotrail.pin)
+          if [[ ! "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::hypotrail.pin must contain a full commit hash"
+            exit 2
+          fi
+          printf 'ref=%s\n' "$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: chadlis/hypotrail
+          ref: ${{ steps.pin.outputs.ref }}
+          path: hypotrail
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+        with:
+          python-version: "3.13"
+          enable-cache: false
+      - name: Install the locked dependencies and pinned Hypotrail
+        run: |
+          uv sync --locked
+          uv pip install ./hypotrail
+      - id: worker
+        name: Build the isolated Candidate worker
+        run: |
+          image=$(uv run --locked --no-sync python -m mlkit.evaluator_sandbox .)
+          printf 'MLKIT_EVALUATOR_WORKER_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
+      - name: Set private runner paths
+        run: |
+          {
+            printf 'PRIVATE_DATA=%s/mlkit-data\n' "$RUNNER_TEMP"
+            printf 'READING_LEDGER=%s/mlkit-ledger\n' "$RUNNER_TEMP"
+            printf 'PUBLISHED=%s/mlkit-published\n' "$RUNNER_TEMP"
+          } >> "$GITHUB_ENV"
+      - id: verify
+        name: Verify the frozen Candidate and frame
+        run: |
+          uv run --locked --no-sync python -m mlkit.evaluator verify \
+            --workdir "$GITHUB_WORKSPACE" --frame "$GITHUB_WORKSPACE/frame.yaml" \
+            --lock "$GITHUB_WORKSPACE/data.lock.json" --data-dir "$PRIVATE_DATA" \
+            --hypotrail-checkout "$GITHUB_WORKSPACE/hypotrail" --candidate "$CANDIDATE" \
+            --ledger "$READING_LEDGER" --out "$PUBLISHED"
+      - id: reserve
+        name: Require owner approval and reserve the project reading
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: src
+        run: python -m mlkit.evaluator_admission reserve
+      - id: evaluate
+        name: Run the protected reading
+        run: |
+          umask 077
+          mkdir "$PRIVATE_DATA" "$READING_LEDGER"
+          code=0
+          uv run --locked --no-sync python -m mlkit.evaluator read \
+            --workdir "$GITHUB_WORKSPACE" --frame "$GITHUB_WORKSPACE/frame.yaml" \
+            --lock "$GITHUB_WORKSPACE/data.lock.json" --data-dir "$PRIVATE_DATA" \
+            --hypotrail-checkout "$GITHUB_WORKSPACE/hypotrail" --candidate "$CANDIDATE" \
+            --ledger "$READING_LEDGER" --out "$PUBLISHED" >/dev/null 2>&1 || code=$?
+          if (( code != 0 )); then
+            printf '::error::The protected evaluator exited %s. The project reading remains reserved.\n' "$code"
+            exit "$code"
+          fi
+          for file in aggregate.json aggregate.md review.json; do
+            if [[ ! -f "$PUBLISHED/$file" || -L "$PUBLISHED/$file" ]]; then
+              echo "::error::The protected evaluator did not produce the full aggregate publication."
+              exit 6
+            fi
+          done
+      - id: publish
+        name: Publish the aggregate report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aggregate
+          path: |
+            ${{ runner.temp }}/mlkit-published/aggregate.json
+            ${{ runner.temp }}/mlkit-published/aggregate.md
+            ${{ runner.temp }}/mlkit-published/review.json
+          if-no-files-found: error
+      - name: Show the aggregate report
+        run: cat "$PUBLISHED/aggregate.md" >> "$GITHUB_STEP_SUMMARY"

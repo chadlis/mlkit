@@ -5,6 +5,9 @@ import datetime as dt
 import hashlib
 import io
 import json
+import os
+import subprocess
+import sys
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -98,6 +101,32 @@ OPEN_GATE = """\
 phases:
   - {phase: twin, opens: [run, export, evaluate], questions: []}
 """
+
+EVALUATOR_JOB = {
+    "GITHUB_ACTIONS": "true",
+    "GITHUB_EVENT_NAME": "workflow_dispatch",
+    "GITHUB_REF": "refs/heads/main",
+    "GITHUB_REPOSITORY": "chadlis/mlkit",
+    "GITHUB_WORKFLOW_REF": "chadlis/mlkit/.github/workflows/evaluator.yml@refs/heads/main",
+    "GITHUB_JOB": "held-out-reading",
+    "GITHUB_SERVER_URL": "https://github.com",
+    "GITHUB_RUN_ID": "1234567890",
+    "GITHUB_ACTOR": "chadlis",
+}
+
+
+def evaluator_cli(*args, job: bool = True, env: dict | None = None) -> subprocess.CompletedProcess:
+    variables = {key: value for key, value in os.environ.items() if key not in EVALUATOR_JOB and key != "MLKIT_PROCESS"}
+    variables.update(EVALUATOR_JOB if job else {})
+    variables.update(env or {})
+    return subprocess.run([sys.executable, "-m", "mlkit.evaluator", *map(str, args)], capture_output=True, text=True, env=variables)
+
+
+def evaluator_build(twin, out: Path, *, job: bool = True) -> subprocess.CompletedProcess:
+    ledger = twin["root"] / "protected-build-ledger"
+    ledger.mkdir(exist_ok=True)
+    return evaluator_cli("build", "--lock", twin["lock"], "--data-dir", twin["data"], "--frame", twin["frame"],
+                         "--out", out, "--ledger", ledger, job=job)
 
 
 def T(text: str) -> dt.datetime:
