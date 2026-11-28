@@ -81,6 +81,10 @@ jobs:
           python-version: "3.13"
       - run: uv sync --locked
       - run: uv pip install ./hypotrail
+      - name: Build the isolated Candidate worker for the synthetic rehearsal
+        run: |
+          image=$(uv run --locked --no-sync python -m mlkit.evaluator_sandbox .)
+          printf 'MLKIT_EVALUATOR_WORKER_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
       # The twin the fetch job checked; this job never downloads it.
       - uses: actions/cache/restore@v4
         with:

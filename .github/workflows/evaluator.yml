@@ -74,6 +74,11 @@ jobs:
         run: |
           uv sync --locked
           uv pip install ./hypotrail
+      - id: worker
+        name: Build the isolated Candidate worker
+        run: |
+          image=$(uv run --locked --no-sync python -m mlkit.evaluator_sandbox .)
+          printf 'MLKIT_EVALUATOR_WORKER_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
       - name: Set private runner paths
         run: |
           {

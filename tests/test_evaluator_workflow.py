@@ -112,7 +112,7 @@ def test_workflow_orders_the_owner_gate_reservation_and_aggregate_publication():
     assert reading["environment"] == "held-out"
     assert not any("runner." in value for value in reading["env"].values())
     positions = {step.get("id"): pos for pos, step in enumerate(reading["steps"])}
-    assert positions["verify"] < positions["reserve"] < positions["evaluate"] < positions["publish"]
+    assert positions["worker"] < positions["verify"] < positions["reserve"] < positions["evaluate"] < positions["publish"]
     assert reading["steps"][positions["reserve"]]["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert "GH_TOKEN" not in reading["steps"][positions["evaluate"]].get("env", {})
     assert reading["steps"][positions["publish"]]["with"]["path"].splitlines() == [
