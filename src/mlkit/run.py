@@ -88,11 +88,8 @@ def _build_digest(entry) -> str | None:
     return entry.get("sha256") if isinstance(entry, dict) else entry
 
 
-def _checked_build(build_dir: Path, frame: frames.Frame, *, snapshot_files: bool = False,
-                   held_out: bool = False) -> tuple[dict, dict[str, bytes]]:
-    if held_out:
-        evaluator_context.require()
-    if not held_out and (build_dir / HELD_OUT).exists():
+def _checked_build(build_dir: Path, frame: frames.Frame, *, snapshot_files: bool = False) -> tuple[dict, dict[str, bytes]]:
+    if (build_dir / HELD_OUT).exists():
         raise KitError("HELD_OUT_REFUSED", EXIT_HELD_OUT, f"{build_dir} holds {HELD_OUT}: the launcher refuses a build made for the evaluator job",
                        {"build": str(build_dir)})
     try:
@@ -107,7 +104,7 @@ def _checked_build(build_dir: Path, frame: frames.Frame, *, snapshot_files: bool
     except (OSError, ValueError):
         raise KitError("BUILD_MISSING", EXIT_DATA, f"no build.json in {build_dir}: run mlkit build first", {"build": str(build_dir)}) from None
     files, kit_files = report["files"], report["kit_files"]
-    if not held_out and (HELD_OUT in files or HELD_OUT in kit_files):
+    if HELD_OUT in files or HELD_OUT in kit_files:
         raise KitError("HELD_OUT_REFUSED", EXIT_HELD_OUT, f"{build_dir}/build.json names {HELD_OUT}: the launcher refuses a build made for the evaluator job",
                        {"build": str(build_dir)})
     if report["frame_digest"] != frame.digest:
@@ -118,16 +115,10 @@ def _checked_build(build_dir: Path, frame: frames.Frame, *, snapshot_files: bool
     if frame.training_only and TRAINING_FILE not in kit_files:
         raise KitError("TRAINING_BUILD_MISSING", EXIT_DATA, "the framed training-only data is missing from the build report")
     expected_kit_files = {"features.csv", TRAINING_FILE} if frame.training_only else {"features.csv"}
-    expected_files = {"items.csv", "references-dev.csv"}
-    if held_out:
-        expected_files.add(HELD_OUT)
-    if set(files) != expected_files or set(kit_files) != expected_kit_files:
-        raise KitError("BUILD_FILE_NAME_INVALID", EXIT_DATA, "the build report must name the kit's canonical files")
+    if set(files) != {"items.csv", "references-dev.csv"} or set(kit_files) != expected_kit_files:
+        raise KitError("BUILD_FILE_NAME_INVALID", EXIT_DATA, "a development build report must name the kit's canonical files")
     snapshots = {}
     for name, entry in {**files, **kit_files}.items():
-        if name == HELD_OUT:
-            # Hypotrail verifies the held-out References from the private build. The launcher never loads them.
-            continue
         path = build_dir / name
         size = entry.get("size_bytes") if isinstance(entry, dict) else None
         if name == TRAINING_FILE or snapshot_files:
@@ -306,6 +297,19 @@ def _untrainable_dates(frame: frames.Frame, examples: list[tuple[dt.date, dict, 
     return {at.isoformat() for at in dates if {label for _, label in _training_fold(examples, at, frame.horizon)} != {0, 1}}
 
 
+def _development_indices(frame, rows, examples):
+    excluded = _untrainable_dates(frame, examples, frame.dev)
+    initial = [day.isoformat() for day in frame.dev[:3] if day.isoformat() in excluded]
+    if initial:
+        raise KitError("INITIAL_TRAINING_UNAVAILABLE", EXIT_INVALID, "the first three dev dates require both training labels",
+                       {"untrainable_initial_dates": initial})
+    kept = [index for index, row in enumerate(rows) if row["as_of"] not in excluded]
+    if frame.exclude_untrainable_dates and not kept:
+        raise KitError("NO_TRAINABLE_DEV_DATES", EXIT_INVALID, "the framed training rule leaves no dev Items to score",
+                       {"excluded_untrainable_dates": len(excluded)})
+    return kept, len(excluded)
+
+
 def _permuted(rows: list[dict], labels: list[int]) -> list[int]:
     """The labels shuffled within each as-of date, with the seed of the null rule."""
     rng, by_date, shuffled = random.Random(NULL_SEED), defaultdict(list), list(labels)
@@ -401,31 +405,54 @@ def _spent(workdir: Path, frame: frames.Frame) -> int:
                if line["status"] == "counted" and line["frame_digest"] == frame.digest)
 
 
+def _check_open_stops(workdir: Path) -> None:
+    blocking = stops.open_stops(workdir)
+    if blocking:
+        raise KitError("STOP_OPEN", EXIT_OPEN_STOP, f"{', '.join(blocking)} open: a stop is resumed only by a HUMAN decision that cites it",
+                       {"open_stops": blocking})
+
+
+def _evaluator_pipeline_scores(candidate, declaration, names, rows, examples, horizon):
+    module = _load_pipeline(candidate)
+    actual_names = getattr(module, "FEATURES", features.BUILD_FEATURES)
+    if not isinstance(actual_names, (list, tuple)) or tuple(actual_names) != names:
+        raise KitError("FEATURES_CHANGED", EXIT_FEATURE, "the imported feature declaration differs from the screened declaration")
+    if getattr(module, "CANDIDATES", [{}]) != declaration:
+        raise KitError("CANDIDATES_CHANGED", EXIT_STOP, "the Candidate differs from its frozen declaration")
+    return _pipeline_scores(module, declaration[0], rows, examples, horizon)
+
+
 def launch_evaluator(frozen: frames.Frame, build_dir: Path, workdir: Path, private: Path, candidate: Path) -> tuple[str, str, int]:
     """Count and score the frozen reference and candidate on one shared held-out population.
 
     The project reading was reserved by the evaluator. Neither fit nor score receives a held-out label.
     """
     evaluator_context.require()
+    gate.require(workdir, "run")
+    _check_open_stops(workdir)
     declaration, names = _pipeline_declaration(candidate)
     if len(declaration) != 1:
         raise _invalid_pipeline(candidate, "a held-out reading requires one frozen parameter set")
-    features.require_registered(workdir, names)
-    report, snapshots = _checked_build(build_dir, frozen, snapshot_files=True, held_out=True)
+    control_names = ("recency_days",)
+    features.require_registered(workdir, tuple(dict.fromkeys((*names, *control_names))))
+    ratio = features.threshold(frozen)
+    report, snapshots = _checked_build(build_dir, frozen, snapshot_files=True)
     dev, dev_labels = _panel(build_dir, names, frozen.dev, snapshots)
     training_only, training_labels = _training_only(snapshots.get(TRAINING_FILE), names, frozen.training_only)
     examples = _training_examples(dev + training_only, dev_labels + training_labels)
+    kept, _ = _development_indices(frozen, dev, examples)
+    build_digest = frames.digest_of(report)
+    _screen_features(workdir, frozen, [dev[index] for index in kept], [dev_labels[index] for index in kept], names, ratio, build_digest)
+    if control_names[0] not in names:
+        dev_control, control_labels = _panel(build_dir, control_names, frozen.dev, snapshots)
+        _screen_features(workdir, frozen, [dev_control[index] for index in kept], [control_labels[index] for index in kept],
+                         control_names, ratio, build_digest)
     excluded = _untrainable_dates(frozen, examples, frozen.held_out)
     eligible = tuple(day for day in frozen.held_out if day.isoformat() not in excluded)
     rows = _panel_features(build_dir, names, eligible, snapshots, "held_out")
     if not rows:
         raise KitError("NO_TRAINABLE_HELD_OUT_DATES", EXIT_INVALID, "the framed training rule leaves no held-out Items to score")
-    control_names = ("recency_days",)
     control = _panel_features(build_dir, control_names, eligible, snapshots, "held_out")
-    module = _load_pipeline(candidate)
-    if (getattr(module, "CANDIDATES", [{}]) != declaration
-            or tuple(getattr(module, "FEATURES", features.BUILD_FEATURES)) != names):
-        raise _invalid_pipeline(candidate, "its declarations changed on import")
 
     control_id, candidate_id = frames.acceptance(frozen).control_run, "r-0002"
     private.mkdir(mode=0o700)
@@ -435,7 +462,7 @@ def launch_evaluator(frozen: frames.Frame, build_dir: Path, workdir: Path, priva
               "time": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "dataset_sha256": _build_digest(report["files"]["items.csv"])}
     for run_id, kind, scores in (
         (control_id, "reference", [-row["recency_days"] for row in control]),
-        (candidate_id, "pipeline", _pipeline_scores(module, declaration[0], rows, examples, frozen.horizon)),
+        (candidate_id, "pipeline", _evaluator_pipeline_scores(candidate, declaration, names, rows, examples, frozen.horizon)),
     ):
         preds = preds_dir / f"{run_id}.csv.gz"
         preds.write_bytes(_preds_bytes([
@@ -459,10 +486,7 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
         base["pipeline"] = str(pipeline)
     try:
         gate.require(workdir, "run")
-        blocking = stops.open_stops(workdir)
-        if blocking:
-            raise KitError("STOP_OPEN", EXIT_OPEN_STOP, f"{', '.join(blocking)} open: a stop is resumed only by a HUMAN decision that cites it",
-                           {"open_stops": blocking})
+        _check_open_stops(workdir)
         if dev_diagnostics and (frame.horizon <= dt.timedelta() or set(frame.dev).intersection(frame.held_out)):
             raise KitError("DEV_DIAGNOSTICS_SCOPE", EXIT_INVALID, "diagnostics require strictly earlier fits and separate development windows")
         report, snapshots = _checked_build(build_dir, frame, snapshot_files=dev_diagnostics)
@@ -486,18 +510,10 @@ def launch(frame_path: Path, build_dir: Path, workdir: Path, pipeline: Path | No
         training_only, training_labels = _training_only(snapshots.get(TRAINING_FILE), names, frame.training_only)
         pool, pool_labels = dev + training_only, dev_labels + training_labels
         examples = _training_examples(pool, pool_labels)
-        excluded = _untrainable_dates(frame, examples, frame.dev)
-        initial_untrainable = [day.isoformat() for day in frame.dev[:3] if day.isoformat() in excluded]
-        if initial_untrainable:
-            raise KitError("INITIAL_TRAINING_UNAVAILABLE", EXIT_INVALID, "the first three dev dates require both training labels",
-                           {"untrainable_initial_dates": initial_untrainable})
-        kept_indices = [index for index, item in enumerate(dev) if item["as_of"] not in excluded]
+        kept_indices, excluded = _development_indices(frame, dev, examples)
         rows, labels = [dev[index] for index in kept_indices], [dev_labels[index] for index in kept_indices]
         if frame.exclude_untrainable_dates:
-            base["excluded_untrainable_dates"] = len(excluded)
-            if not rows:
-                raise KitError("NO_TRAINABLE_DEV_DATES", EXIT_INVALID, "the framed training rule leaves no dev Items to score",
-                               {"excluded_untrainable_dates": len(excluded)})
+            base["excluded_untrainable_dates"] = excluded
         if null and not any(labels):
             raise KitError("NULL_METRIC_UNDEFINED", EXIT_INVALID, "the scored dev dates contain no positive label for the null metric")
         _screen_features(workdir, frame, rows, labels, names, ratio, frames.digest_of(report))

@@ -293,6 +293,7 @@ name = "mlkit"
 version = "0.0.0"
 source = { editable = "." }
 dependencies = [
+    { name = "jsonschema" },
     { name = "pandas" },
     { name = "pyyaml" },
     { name = "scikit-learn" },
@@ -301,13 +302,13 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "jsonschema" },
     { name = "pytest" },
     { name = "scipy" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "jsonschema", specifier = "==4.26.0" },
     { name = "pandas", specifier = "==3.1.1" },
     { name = "pyyaml", specifier = "==6.0.3" },
     { name = "scikit-learn", specifier = "==1.9.1" },
@@ -316,7 +317,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "jsonschema", specifier = "==4.26.0" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "scipy", specifier = "==1.18.1" },
 ]

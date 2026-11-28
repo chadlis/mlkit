@@ -6,9 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from mlkit import decisions, features, frame, run as launcher
+from mlkit import build as builder
+from mlkit import decisions, evaluator_job, features, frame, run as launcher
 from mlkit.errors import KitError
-from twin import FRAME, build, make_twin, run, sha256
+from twin import EVALUATOR_JOB, FRAME, build, make_twin, run, sha256
 
 
 def prepared_twin(tmp_path, ratio=None):
@@ -85,6 +86,37 @@ def test_an_alone_predictive_feature_is_refused_before_pipeline_import(tmp_path)
     twin = prepared_twin(tmp_path, ratio=0.49)
     plant_label_as_a_feature(twin)
     assert_refusal(twin, "monetary", "FEATURE_LEAKAGE_REFUSED")
+
+
+def test_evaluator_screens_development_before_building_held_out_references_or_importing_candidate(tmp_path, monkeypatch):
+    twin = prepared_twin(tmp_path, ratio=0.0)
+    candidate, imported = pipeline(twin, "monetary")
+    scratch = tmp_path / "evaluator"
+    scratch.mkdir()
+    for name, value in EVALUATOR_JOB.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("MLKIT_PROCESS", "evaluator")
+    args = SimpleNamespace(candidate="examples/candidate.py", data_dir=twin["data"], workdir=tmp_path)
+    inputs = SimpleNamespace(frame=frame.load(twin["frame"]), acceptance=None, data_lock=twin["lock"].read_bytes(),
+                             candidate=candidate.read_bytes())
+    panel = builder.panel
+    write = builder._write_csv
+
+    def check_panel(purchases, framed, held_out):
+        if held_out:
+            pytest.fail("the Reference calculation must follow the development screen", pytrace=False)
+        return panel(purchases, framed, held_out)
+
+    def check_write(path, columns, rows):
+        assert path.name != "references-held_out.csv"
+        return write(path, columns, rows)
+
+    monkeypatch.setattr(builder, "panel", check_panel)
+    monkeypatch.setattr(builder, "_write_csv", check_write)
+    with pytest.raises(KitError, match="reaches the leakage threshold") as refusal:
+        evaluator_job._calculate(args, inputs, scratch, None)
+    assert (refusal.value.code, refusal.value.exit) == ("FEATURE_LEAKAGE_REFUSED", 4)
+    assert not imported.exists()
 
 
 def test_the_owner_policy_reads_the_ratio_to_the_ceiling():

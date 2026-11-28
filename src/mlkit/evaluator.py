@@ -13,6 +13,10 @@ from mlkit import build, decisions, evaluator_context, frame, gate
 from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_INVALID, KitError
 
 
+def _reading_spent() -> KitError:
+    return KitError("EVALUATION_READING_SPENT", EXIT_BUDGET, "the project reading has already been reserved")
+
+
 def _reserve(ledger: Path, digest: str) -> None:
     """Persist one reservation in the project ledger before entering the private phase."""
     try:
@@ -27,7 +31,7 @@ def _reserve(ledger: Path, digest: str) -> None:
         finally:
             os.close(directory)
     except FileExistsError:
-        raise KitError("EVALUATION_READING_SPENT", EXIT_BUDGET, "the project reading has already been reserved") from None
+        raise _reading_spent() from None
     except OSError:
         raise KitError("EVALUATION_LEDGER_UNAVAILABLE", EXIT_DATA, "the project reservation could not be saved") from None
 
@@ -154,6 +158,9 @@ def main(argv: list[str] | None = None) -> int:
         else:
             from mlkit import evaluator_job
 
+            # A replay with the same output path must return the spent refusal even if that path now exists.
+            if args.command == "read" and os.path.lexists(args.ledger / "reading.json"):
+                raise _reading_spent()
             inputs = evaluator_job.preflight(args)
             if args.command == "read":
                 _reserve(args.ledger, inputs.frame.digest)

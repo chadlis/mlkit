@@ -12,17 +12,31 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError, ValidationError
+
 from mlkit import build, evaluator_context, export, features, fetch, frame, gate, run, stops
-from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_INVALID, EXIT_OPEN_STOP, KitError
+from mlkit.errors import EXIT_BUDGET, EXIT_DATA, EXIT_FEATURE, EXIT_INVALID, EXIT_OPEN_STOP, EXIT_STOP, KitError
 
 WORKLOAD = "online_retail_ii"
 SCORER = "ranking_recall_at_top_v1"
 RULE = "mlkit-ranking-acceptance@1"
 SOURCE = "https://github.com/chadlis/hypotrail/issues/75#issuecomment-7235501369"
+AGGREGATE_SCHEMA = "contracts/kit-aggregate-1/aggregate.schema.json"
 COMMIT = re.compile(r"[0-9a-f]{40}")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 CANDIDATE = re.compile(r"examples/[a-zA-Z_][a-zA-Z0-9_]*\.py")
 RUN_ID = re.compile(r"[1-9][0-9]*")
+SAFE_REFUSALS = {
+    "FEATURE_LEAKAGE_REFUSED": (EXIT_FEATURE, "the development leakage screen refused a declared feature"),
+    "LEAKAGE_THRESHOLD_INVALID": (EXIT_FEATURE, "the frame's leakage threshold is invalid"),
+    "LEAKAGE_THRESHOLD_MISSING": (EXIT_FEATURE, "the frame requires the owner's leakage threshold"),
+    "INITIAL_TRAINING_UNAVAILABLE": (EXIT_INVALID, "the first three development dates require trainable folds"),
+    "NO_TRAINABLE_DEV_DATES": (EXIT_INVALID, "the training rule leaves no development Items to screen"),
+    "CANDIDATES_CHANGED": (EXIT_STOP, "the imported Candidate differs from its frozen declaration"),
+    "FEATURES_CHANGED": (EXIT_FEATURE, "the imported features differ from their frozen declaration"),
+    "STOP_OPEN": (EXIT_OPEN_STOP, "an open stop blocks the evaluator"),
+}
 
 
 @dataclass(frozen=True)
@@ -32,6 +46,7 @@ class Inputs:
     kit_commit: str
     candidate: bytes
     data_lock: bytes
+    aggregate_schema: dict
     hypotrail_commit: str
     job_run: str
 
@@ -77,22 +92,25 @@ def preflight(args) -> Inputs:
             raise ValueError
         frame_bytes = _frozen_file(checkout, commit, "frame.yaml")
         data_lock = _frozen_file(checkout, commit, "data.lock.json")
+        aggregate_schema = json.loads(_frozen_file(checkout, commit, AGGREGATE_SCHEMA))
+        Draft202012Validator.check_schema(aggregate_schema)
         pin = _frozen_file(checkout, commit, "hypotrail.pin").decode("ascii").strip()
         hypotrail_commit = _git(args.hypotrail_checkout, "rev-parse", "HEAD").decode("ascii").strip()
         if COMMIT.fullmatch(pin) is None or pin != hypotrail_commit:
             raise ValueError
-    except (ValueError, OSError, subprocess.CalledProcessError, KitError):
+    except (ValueError, OSError, subprocess.CalledProcessError, KitError, SchemaError):
         raise KitError("EVALUATION_INPUTS_INVALID", EXIT_INVALID,
-                       "the frame, data lock and Hypotrail pin must match the dispatched kit commit, with private working paths") from None
+                       "the frame, data lock, aggregate schema and Hypotrail pin must match the dispatched kit commit, with private working paths") from None
     gate.require(checkout, "evaluate")
     if stops.open_stops(checkout):
         raise KitError("STOP_OPEN", EXIT_OPEN_STOP, "an open stop blocks the evaluator")
     frozen = frame.load(args.frame, content=frame_bytes)
+    features.threshold(frozen)
     acceptance = frame.acceptance(frozen)
     if (acceptance.level, acceptance.lower_bound_gt, acceptance.delta_ge) != (Decimal("0.95"), Decimal("0"), Decimal("0.01")):
         raise KitError("EVALUATION_RULE_INVALID", EXIT_INVALID, "the frozen frame must carry the owner acceptance rule")
     job_run = f"https://github.com/chadlis/mlkit/actions/runs/{job_id}"
-    return Inputs(frozen, acceptance, commit, candidate, data_lock, hypotrail_commit, job_run)
+    return Inputs(frozen, acceptance, commit, candidate, data_lock, aggregate_schema, hypotrail_commit, job_run)
 
 
 @contextmanager
@@ -172,8 +190,10 @@ def _calculate(args, inputs: Inputs, scratch: Path, verdict) -> tuple[dict, dict
     pipeline.write_bytes(inputs.candidate)
     data_lock = scratch / "data.lock.json"
     data_lock.write_bytes(inputs.data_lock)
-    manifest = build.build(data_lock, args.data_dir, frozen, built, held_out=True)
-    control, candidate, excluded = run.launch_evaluator(frozen, built, args.workdir, registry, pipeline)
+    manifest, (control, candidate, excluded) = build.build_evaluator(
+        data_lock, args.data_dir, frozen, built,
+        lambda: run.launch_evaluator(frozen, built, args.workdir, registry, pipeline),
+    )
     examples = _declare(scratch, built, fetch.read_lock(data_lock), manifest, frozen)
     common = ("--study", study, "--examples-dir", examples)
     made = _call(scratch, "init", "--workload", WORKLOAD, "--partition", "held_out", "--build-dir", built, *common)
@@ -255,16 +275,21 @@ def read(args, inputs: Inputs, verdict, verify_frame) -> None:
     try:
         with tempfile.TemporaryDirectory(prefix="mlkit-evaluator-") as work, _private_output():
             aggregate, review = _calculate(args, inputs, Path(work), verdict)
-    except (Exception, SystemExit):
+    except (Exception, SystemExit) as error:
+        if isinstance(error, KitError) and error.code in SAFE_REFUSALS:
+            raise KitError(error.code, *SAFE_REFUSALS[error.code]) from None
         raise KitError("EVALUATION_CALCULATION_FAILED", EXIT_DATA, "the evaluator could not produce an aggregate report and proxy Decision") from None
     verify_frame(args.frame, inputs.frame.digest)
     try:
+        aggregate_json = json.dumps(aggregate, allow_nan=False, indent=2) + "\n"
+        aggregate_snapshot = json.loads(aggregate_json)
+        Draft202012Validator(inputs.aggregate_schema).validate(aggregate_snapshot)
         with tempfile.TemporaryDirectory(prefix=".publication-", dir=args.out.parent) as work:
             output = Path(work) / "public"
             output.mkdir(mode=0o700)
-            (output / "aggregate.json").write_text(json.dumps(aggregate, allow_nan=False, indent=2) + "\n", encoding="utf-8")
-            (output / "aggregate.md").write_text(_page(aggregate, review), encoding="utf-8")
+            (output / "aggregate.json").write_text(aggregate_json, encoding="utf-8")
+            (output / "aggregate.md").write_text(_page(aggregate_snapshot, review), encoding="utf-8")
             (output / "review.json").write_text(json.dumps(review, allow_nan=False, indent=2) + "\n", encoding="utf-8")
             output.rename(args.out)
-    except (OSError, ValueError):
+    except (OSError, ValueError, ValidationError):
         raise KitError("EVALUATION_PUBLICATION_FAILED", EXIT_DATA, "the aggregate publication could not be saved") from None

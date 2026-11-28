@@ -19,6 +19,7 @@ ACCEPTANCE = {
     "on_reject": "keep_control",
 }
 SOURCE = "https://github.com/chadlis/hypotrail/issues/75#issuecomment-7235501369"
+SCHEMA = Path("contracts/kit-aggregate-1/aggregate.schema.json")
 SCORE = "0.819127349874"
 PIPELINE = '''\
 FEATURES = ["recency_days"]
@@ -37,17 +38,20 @@ def score(model, rows):
 
 
 @pytest.fixture
-def reading(tmp_path):
+def reading(tmp_path, request):
     checkout = tmp_path / "checkout"
     source = FRAME.replace("fraction: 0.5", "fraction: 0.1") + yaml.safe_dump({"acceptance": ACCEPTANCE})
-    twin = make_twin(checkout, frame=source)
+    source += yaml.safe_dump({"leakage": {"ratio_to_ceiling": getattr(request, "param", 1.0)}})
+    twin = make_twin(checkout, frame=source, synthetic_threshold=False)
     candidate = checkout / "examples" / "synthetic.py"
     candidate.parent.mkdir()
     candidate.write_text(PIPELINE, encoding="utf-8")
+    (checkout / SCHEMA.parent).mkdir(parents=True)
+    (checkout / SCHEMA).write_bytes((ROOT / SCHEMA).read_bytes())
     pinned = Path(os.environ.get("HYPOTRAIL_CHECKOUT", ROOT / "hypotrail")).resolve()
     (checkout / "hypotrail.pin").write_text(git(pinned, "rev-parse", "HEAD"), encoding="utf-8")
     git(checkout, "init", "--quiet")
-    git(checkout, "add", "examples/synthetic.py", "frame.yaml", "data.lock.json", "questions.yaml", "features.yaml", "hypotrail.pin")
+    git(checkout, "add", "examples/synthetic.py", "frame.yaml", "data.lock.json", "questions.yaml", "features.yaml", "hypotrail.pin", SCHEMA)
     git(checkout, "commit", "--quiet", "-m", "Freeze the evaluator rehearsal inputs")
     commit = git(checkout, "rev-parse", "HEAD").strip()
     twin["data"] = twin["data"].rename(tmp_path / "workbook")
@@ -65,7 +69,7 @@ def test_evaluator_reports_an_aggregate_and_proxy_then_refuses_a_second_reading(
     assert run.returncode == 0, (run.returncode, run.stderr)
     assert {file.name for file in public.iterdir()} == {"aggregate.json", "aggregate.md", "review.json"}
     aggregate = json.loads((public / "aggregate.json").read_text(encoding="utf-8"))
-    schema = json.loads((ROOT / "contracts" / "kit-aggregate-1" / "aggregate.schema.json").read_bytes())
+    schema = json.loads((ROOT / SCHEMA).read_bytes())
     jsonschema.Draft202012Validator(schema).validate(aggregate)
     assert (aggregate["kit"]["commit"], aggregate["kit"]["candidate"], aggregate["partition"]) == (commit, "examples/synthetic.py", "held_out")
     assert aggregate["counts"]["units"] == 7
@@ -87,6 +91,8 @@ def test_evaluator_reports_an_aggregate_and_proxy_then_refuses_a_second_reading(
 
     # A second invocation keeps the project ledger, with its inputs and its publication path independent.
     twin["data"].rename(tmp_path / "workbook-unavailable")
+    replay = evaluator_cli(*args, "--out", public, env={"GITHUB_SHA": commit})
+    assert replay.returncode == 8 and replay.stderr.startswith("EVALUATION_READING_SPENT:")
     second = tmp_path / "second"
     refused = evaluator_cli(*args, "--out", second, env={"GITHUB_SHA": commit})
     assert refused.returncode == 8 and refused.stderr.startswith("EVALUATION_READING_SPENT:")
@@ -119,3 +125,16 @@ def test_evaluator_preflight_keeps_the_project_reading_and_publication_unused(re
     assert verified.returncode == 0, (verified.returncode, verified.stderr)
     assert not list(ledger.iterdir())
     assert not public.exists()
+
+
+@pytest.mark.parametrize("reading", [0.0], indirect=True)
+def test_evaluator_reports_a_redacted_leakage_refusal_and_keeps_the_reservation(reading, tmp_path):
+    _, args, commit, _ = reading
+    public = tmp_path / "public"
+    refused = evaluator_cli(*args, "--out", public, env={"GITHUB_SHA": commit})
+    assert refused.returncode == 4
+    assert refused.stderr.startswith("FEATURE_LEAKAGE_REFUSED:")
+    assert refused.stdout == "" and not public.exists()
+    # A failed screening after reservation stays spent.
+    second = evaluator_cli(*args, "--out", public, env={"GITHUB_SHA": commit})
+    assert second.returncode == 8 and second.stderr.startswith("EVALUATION_READING_SPENT:")

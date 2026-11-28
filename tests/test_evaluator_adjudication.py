@@ -3,14 +3,16 @@
 import json
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
-from mlkit import evaluator, frame
+from mlkit import evaluator, evaluator_job, frame
 from mlkit.errors import KitError
 from twin import FRAME, OPEN_GATE
 
@@ -22,6 +24,21 @@ ACCEPTANCE = {
     "on_reject": "keep_control",
 }
 PROTECTED = ("rehearsal-item-A7", "0.1234567890123", "synthetic reference unavailable to publication")
+
+
+def test_evaluator_refuses_to_publish_an_aggregate_outside_the_frozen_schema(tmp_path, monkeypatch):
+    schema = json.loads((ROOT / "contracts/kit-aggregate-1/aggregate.schema.json").read_bytes())
+    result = {"kit": {"candidate": "examples/synthetic.py"}, "aggregates": []}
+    receipt = {"proxy_decision_id": "test", "option": "keep_control", "rule": "test", "source": "test", "interval": None}
+    monkeypatch.setattr(evaluator_job, "_calculate", lambda *args: (result, receipt))
+    monkeypatch.setattr(evaluator_job, "_private_output", nullcontext)
+    output = tmp_path / "publish"
+    args = SimpleNamespace(frame=tmp_path / "frame.yaml", out=output)
+    inputs = SimpleNamespace(frame=SimpleNamespace(digest="frozen"), aggregate_schema=schema)
+    with pytest.raises(KitError) as refusal:
+        evaluator_job.read(args, inputs, None, lambda *args: None)
+    assert refusal.value.code == "EVALUATION_PUBLICATION_FAILED"
+    assert not output.exists()
 
 
 @pytest.fixture
