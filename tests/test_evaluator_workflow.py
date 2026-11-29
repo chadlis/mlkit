@@ -282,3 +282,7 @@ def test_the_owner_procedure_names_what_admission_and_the_workflow_require():
         "https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments",
     ):
         assert page in procedure, page
+    rows = {line.split("|")[1].strip(): line for line in procedure.splitlines() if line.startswith("| ")}
+    assert "Off" in rows["Prevent self-review"]
+    assert "One reviewer only" in rows["Required reviewers"] and str(evaluator_admission.OWNER_ID) in rows["Required reviewers"]
+    assert "branch `main`" in rows["Deployment branches and tags"] and "No tag rule" in rows["Deployment branches and tags"]

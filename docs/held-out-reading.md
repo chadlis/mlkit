@@ -9,6 +9,8 @@ State on `main` at `1d661bc`, checked on 2026-11-29:
 - The tag `refs/tags/mlkit-held-out-reading-spent` does not exist, so the reading is unspent. `evaluator.yml` has no run.
 - The repository is public. This session could not read the `held-out` environment's settings, so step 1 is yours to check.
 
+This is a dated snapshot. Just before you dispatch, run `uv run mlkit gate --json` again and check that the tag is still absent (`git ls-remote --tags origin mlkit-held-out-reading-spent` prints nothing).
+
 ## 1. Set up the `held-out` environment before the first dispatch
 
 The repository is public. GitHub offers environments, required reviewers and deployment branch rules for public repositories on every plan ([Deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)). Create the environment first. A run that references a missing environment creates one with no protection rules ([Managing environments for deployment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)). The workflow's `check-environment` job reads the settings through the API before any job references the environment. If a setting differs from the list below, it refuses with exit 9 and nothing is spent.
@@ -29,7 +31,16 @@ Wait timers and custom protection rules are not checked. Do not use the administ
 
 The Candidate is a pipeline file `examples/NAME.py` tracked on `main` at the commit you dispatch. Its `CANDIDATES` list must hold exactly one parameter set, or be absent, which counts as one empty set. Each feature it declares must be registered in `features.yaml`. The evaluator also screens the declared features and the `r-0001` recency feature for leakage on the development dates before any Candidate code runs. The committed examples, `dummy.py`, `logistic.py`, `hist_gradient_boosting.py` and `second.py`, each declare one parameter set. Which one you read is your decision, and you get one reading. To read a new Candidate, merge it to `main` through a pull request before you dispatch.
 
-You can rehearse first on synthetic inputs. These steps neither read held-out data nor spend anything. See "Acceptance and the evaluator rehearsal" in `docs/design.md` for the unit and pinned end-to-end rehearsal commands.
+Some refusals come only after the reservation and still spend the reading: the twin's download from UCI and its digest check, the leakage screen, the training-fold requirement (`INITIAL_TRAINING_UNAVAILABLE`), and any failure of the Candidate's code. Clear them on the development dates before you dispatch. None of these checks reads held-out data or spends the reading:
+
+```
+uv run mlkit fetch                                   # the twin downloads and matches data.lock.json
+uv run mlkit build
+uv run mlkit run --reference                         # r-0001, if this checkout has no such run yet
+uv run mlkit run --pipeline examples/NAME.py         # the same leakage screen and training rule; counted in the exploration budget
+```
+
+The last command spends one comparison of the exploration budget. The rehearsals in "Acceptance and the evaluator rehearsal" of `docs/design.md` exercise the job's path on synthetic inputs with their own generated Candidate, so they do not check your choice.
 
 ## 3. Dispatch on `main`, signed in as `chadlis`
 
@@ -39,13 +50,13 @@ In **Actions → evaluator → Run workflow**, pick the branch `main`, enter `ex
 gh workflow run evaluator.yml -R chadlis/mlkit --ref main -f candidate=examples/NAME.py
 ```
 
-The jobs run only for a `workflow_dispatch` on `main` in `chadlis/mlkit`, by the owner's account, on attempt 1. Never use **Re-run** on this workflow. A second attempt is refused, and after the reservation exists it would be refused as spent anyway. `check-environment` runs first. If it fails, nothing is spent: fix the cause it names and dispatch again.
+The jobs run only for a `workflow_dispatch` on `main` in `chadlis/mlkit`, by the owner's account, on attempt 1. Never use **Re-run** on this workflow. A re-run of all jobs is skipped by the jobs' condition, and a re-run of failed jobs is refused by admission (exit 9). Once the reservation exists, a new dispatch is refused as spent (exit 8). `check-environment` runs first. If it fails, nothing is spent: fix the cause it names and dispatch again.
 
 ## 4. Approve the protected job
 
 When `check-environment` passes, `held-out-reading` waits for review. Open the run, then open the review request. Select `held-out`, add a comment if you want, and click **Approve and deploy** ([Reviewing deployments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments)). **Reject** spends nothing.
 
-After approval the job installs the locked dependencies and Hypotrail at `hypotrail.pin`, builds the isolated worker, and verifies the frozen Candidate, the frame, the data lock and the pin against the dispatched commit. A refusal at these steps spends nothing. The reserve step then checks GitHub's approval record for your account and this environment. It creates the tag `refs/tags/mlkit-held-out-reading-spent` at the dispatched commit (D-273). From that point the reading is spent, even if a later step fails or the run is cancelled. In that case the job prints "The project reading remains reserved." Do not delete the tag. The kit offers no return procedure: freeing the reading again would take a new owner decision.
+After approval the job installs the locked dependencies and Hypotrail at `hypotrail.pin`, builds the isolated worker, and verifies the frozen Candidate, the frame, the data lock and the pin against the dispatched commit. A refusal at these steps spends nothing. The reserve step then checks GitHub's approval record for your account and this environment. It creates the tag `refs/tags/mlkit-held-out-reading-spent` at the dispatched commit (D-273). From that point the reading is spent, even if a later step fails or the run is cancelled. A failing evaluator step prints "The project reading remains reserved." A cancellation or a failed upload prints nothing, but the reading is spent all the same. Do not delete the tag. The kit offers no return procedure: freeing the reading again would take a new owner decision.
 
 ## 5. Read the aggregate report
 
@@ -64,7 +75,7 @@ Check that `frame_digest` matches `uv run mlkit status --json` at the dispatched
 
 ## 6. Confirm the verdict by Record
 
-Confirmation happens in Hypotrail at `hypotrail.pin`, in an ordinary ranking Study of the twin, such as your development Study. `review import` refuses a protected or non-ranking Study.
+Confirmation happens in Hypotrail at `hypotrail.pin`, in an ordinary ranking Study of the twin, such as your development Study. `review import` refuses a protected or non-ranking Study. The kit does not depend on Hypotrail, so run these commands from a Hypotrail checkout at the pin (`git -C hypotrail checkout $(cat hypotrail.pin)`, then `uv sync` in it), or install it into the kit's environment with `uv pip install ./hypotrail`, as the workflow does.
 
 ```
 uv run python -m hypotrail status --study DIR --json          # read write_sequence
