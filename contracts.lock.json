@@ -18,8 +18,8 @@
       "name": "kit-aggregate/1",
       "version": 1,
       "owner": "chadlis/agentkit",
-      "owner_commit": "133b4d606ae2aadb8989524ac594add4886a5677",
-      "sha256": "296e7237d522d0a10044f67dd55846c0bd73085ccedf2b249378b89c8ff036f5"
+      "owner_commit": "5cdfd9ead9793294604f912a613310449632e307",
+      "sha256": "39df892ac65fc036d5e1ced21953037ee8b6695d74af2d053645896ff043f384"
     },
     {
       "name": "kit-status/1",

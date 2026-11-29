@@ -44,6 +44,7 @@ Planned modules are marked "later".
 - `questions.yaml`, `answers.yaml`: the gate's questions by phase and pointers to the owner's recorded answers.
 - `contracts/`: the file formats shared with Hypotrail and agentkit (JSON Schemas and examples), copied from their owners and pinned in `contracts.lock.json`.
 - `docs/design.md`: the bricks, the contract with Hypotrail, the wall, the decision log, the budget, the stops, and the two modes.
+- `docs/held-out-reading.md`: the owner's steps for the single held-out reading: the `held-out` environment, the dispatch, the approval, the aggregate report and the confirmation by Record.
 
 ## Usage
 

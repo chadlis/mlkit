@@ -6,7 +6,7 @@ The file formats between this kit, chadlis/agentkit and chadlis/hypotrail (D-172
 |---|---|---|
 | `ml-scores-1/` | `ml-scores/1` (`scores.csv`, `mapping.json`, `population.json` for `hypotrail import ml`), `ranking-items/1` (`items.csv`), `ranking-reference/1` (the References files). Draft until Hypotrail's ranking Track contract (M0) accepts it | chadlis/hypotrail |
 | `kit-decision-1/` | `kit-decision/1`, `kit-citation/1`: the decision log at `decisions/log.jsonl` and its citation | chadlis/agentkit |
-| `kit-aggregate-1/` | `kit-aggregate/1`: the evaluator job's report | chadlis/agentkit |
+| `kit-aggregate-1/` | `kit-aggregate/1`: the evaluator job's report. Its dated notes on reading limits and reservations describe Agentkit's job; MLkit's single project reading is in `docs/design.md`, section 5 | chadlis/agentkit |
 | `kit-status-1/` | `kit-status/1`: what `mlkit status --json` prints | chadlis/agentkit |
 
 **`contracts.lock.json`.** One entry per directory: `name`, `version`, `owner`, `owner_commit` (the owner's commit the copy was taken from) and `sha256`. The digest is the sha256 of the lines `<sha256 of the file>  <path in the directory>`, one per file, sorted by path, each ending in a newline: what `sha256sum` prints for the sorted file list. `tests/test_contracts.py` recomputes it, so a copy edited here fails.
