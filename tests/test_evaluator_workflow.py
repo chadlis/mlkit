@@ -257,3 +257,28 @@ def test_lost_confirmation_never_releases_a_successfully_created_reservation():
         check(github)
     assert retry_error.value.exit == 8
     assert [request[0] for request in github.requests if request[0] != "GET"] == ["POST"]
+
+
+def test_the_owner_procedure_names_what_admission_and_the_workflow_require():
+    """docs/held-out-reading.md is the owner's procedure: it must name the settings and files the code checks."""
+    procedure = (WORKFLOW.parents[2] / "docs" / "held-out-reading.md").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    reading = workflow["jobs"]["held-out-reading"]
+    [publish] = [step for step in reading["steps"] if step.get("id") == "publish"]
+    for fact in (
+        f"`{evaluator_admission.ENVIRONMENT}`",
+        f"`{evaluator_admission.OWNER}`",
+        f"`{evaluator_admission.SPENT_REF}`",
+        f"`{publish['with']['name']}`",
+        "`aggregate.json`", "`aggregate.md`", "`review.json`",
+        "`examples/NAME.py`", "`CANDIDATES`",
+        "Prevent self-review", "Selected branches and tags", "Approve and deploy",
+        "review import", "Record",
+    ):
+        assert fact in procedure, fact
+    for page in (
+        "https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments",
+        "https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments",
+        "https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments",
+    ):
+        assert page in procedure, page

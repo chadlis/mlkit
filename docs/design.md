@@ -112,6 +112,7 @@ In `frame.yaml`, so any change gives a new frame digest and goes through a pull 
 
 - **exploration budget**: the number of candidate comparisons allowed on the dev windows. A run that tunes compares several candidates and is counted for all of them. The count is checked before fitting: a run that would overshoot is refused and recorded, not started.
 - **held-out reading**: one reservation for the project, recorded before the job reads protected inputs. The reservation binds the frame digest and remains spent on failure. A later reading exits 8. [Owner decision](https://github.com/chadlis/hypotrail/issues/75#issuecomment-7235501369)
+  The durable reservation is the create-only Git tag `refs/tags/mlkit-held-out-reading-spent` at the dispatched commit. The job creates it after GitHub records the owner's approval in the `held-out` environment and before it reads protected inputs ([D-273](https://github.com/chadlis/hypotrail/issues/75#issuecomment-7237353408)). The job's own ledger binds the frame digest within the run. Agentkit counts its readings differently: one per Candidate and three in total, through `reservations.jsonl` (D-220, D-234). The reading notes in the copied `kit-aggregate/1` README describe Agentkit's job. The owner's steps are in `docs/held-out-reading.md`.
 - **compute ceiling**: wall-clock seconds and runs per conductor cycle.
 
 ## 6. The stops
